@@ -87,7 +87,7 @@ import kotlin.math.sin
  * the only change needed to light up the address row.
  */
 object ProjectAbout {
-    const val REPOSITORY_URL = "https://github.com/Tuanzi010/jiyibi-work-ledger"
+    const val REPOSITORY_URL = "https://github.com/Tuanzi010/Work-ledger"
     const val LICENSE_NAME = "MIT"
 }
 @Composable

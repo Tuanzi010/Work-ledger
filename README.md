@@ -59,7 +59,7 @@
 
 ## 下载
 
-最新版本：**[v1.0.0 Release](https://github.com/Tuanzi010/jiyibi-work-ledger/releases/latest)**
+最新版本：**[v1.0.0 Release](https://github.com/Tuanzi010/Work-ledger/releases/latest)**
 
 | 文件 | 说明 |
 | --- | --- |
@@ -92,8 +92,8 @@
 环境要求：JDK 17 或 21、Android SDK 35。
 
 ```powershell
-git clone https://github.com/Tuanzi010/jiyibi-work-ledger.git
-cd jiyibi-work-ledger
+git clone https://github.com/Tuanzi010/Work-ledger.git
+cd Work-ledger
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 

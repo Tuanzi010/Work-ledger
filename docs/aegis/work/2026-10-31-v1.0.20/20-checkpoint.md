@@ -202,10 +202,10 @@ Full verification passed:
 - deletion confirmations use the shared centered dialog on day edit, batch delete, work delete, shift delete and rotation clear paths
 - the shared alert is constrained to 270–320dp, centers title/body/actions and keeps 48dp touch targets
 - Miuix on/off keeps the same dialog structure and text baselines; only corner radius and surface styling differ
-- the About Project repository row opens `https://github.com/Tuanzi010/jiyibi-work-ledger`
+- the About Project repository row opens `https://github.com/Tuanzi010/Work-ledger`
 - final quality gate passed: 321 tests / 68 suites, 0 failures, 0 errors, 0 skipped; lint clean; debug and release builds successful
 - release APK is signed with the project keystore certificate `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`
-- release APK is 8,610,870 bytes; SHA-256 is `2556ebb7b954436484838b42c18ac6aaab8535ae727519d311a0ea2e01a4e29a`
+- release APK is 8,610,870 bytes; SHA-256 is `a5afd50da2a017e32521035c1cc04a3baa4e0ba4e75081d8df56a1f2fc9fc0ff`
 - 79 page screenshots and 20 Miuix comparison screenshots are mirrored to `docs`
 - final APK and source ZIP hashes are recorded in `记一笔-v1.0.0-校验值.txt`
 

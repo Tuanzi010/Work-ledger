@@ -92,6 +92,6 @@ class ProjectAboutScreenTest {
 
         assertEquals(ProjectAbout.REPOSITORY_URL, openedUrl)
         assertTrue(ProjectAbout.REPOSITORY_URL.startsWith("https://github.com/"))
-        assertTrue(ProjectAbout.REPOSITORY_URL.endsWith("/jiyibi-work-ledger"))
+        assertTrue(ProjectAbout.REPOSITORY_URL.endsWith("/Work-ledger"))
     }
 }
