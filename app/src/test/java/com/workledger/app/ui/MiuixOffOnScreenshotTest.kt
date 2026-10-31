@@ -29,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
@@ -187,6 +188,30 @@ class MiuixOffOnScreenshotTest {
         capture("miuix-on-income-adjustments.png")
     }
 
+    @Test
+    fun captureConfirmationDialogWithMiuixOffAndOn() {
+        var miuixEnabled by mutableStateOf(false)
+        setScreenContent {
+            key(miuixEnabled) {
+                MiuixExperimentRoot(enabled = miuixEnabled) {
+                    LedgerConfirmDialog(
+                        title = "删除这天的记录？",
+                        message = "10月30日的工时和备注会一起删除，删除后可在底部消息里撤销",
+                        confirmLabel = "删除",
+                        destructive = true,
+                        onConfirm = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        captureLatestDialog("miuix-off-confirm-dialog.png")
+
+        composeRule.runOnIdle { miuixEnabled = true }
+        composeRule.waitForIdle()
+        captureLatestDialog("miuix-on-confirm-dialog.png")
+    }
+
     private fun setScreenContent(content: @Composable () -> Unit) {
         composeRule.setContent {
             WorkLedgerTheme {
@@ -206,6 +231,24 @@ class MiuixOffOnScreenshotTest {
         composeRule.waitForIdle()
         val screenshotDir = File("build/screenshots").apply { mkdirs() }
         val decorView = composeRule.activity.window.decorView
+        val bitmap = Bitmap.createBitmap(
+            decorView.width,
+            decorView.height,
+            Bitmap.Config.ARGB_8888,
+        )
+        composeRule.runOnIdle {
+            decorView.draw(Canvas(bitmap))
+        }
+        FileOutputStream(File(screenshotDir, fileName)).use { output ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+        }
+    }
+
+    private fun captureLatestDialog(fileName: String) {
+        composeRule.waitForIdle()
+        val screenshotDir = File("build/screenshots").apply { mkdirs() }
+        val dialog = requireNotNull(ShadowDialog.getLatestDialog())
+        val decorView = requireNotNull(dialog.window).decorView
         val bitmap = Bitmap.createBitmap(
             decorView.width,
             decorView.height,

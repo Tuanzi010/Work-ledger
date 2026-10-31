@@ -87,10 +87,9 @@ import kotlin.math.sin
  * the only change needed to light up the address row.
  */
 object ProjectAbout {
-    const val REPOSITORY_URL = "https://github.com/"
+    const val REPOSITORY_URL = "https://github.com/Tuanzi010/jiyibi-work-ledger"
     const val LICENSE_NAME = "MIT"
 }
-
 @Composable
 fun ProjectAboutScreen(
     onBack: () -> Unit,
@@ -325,11 +324,19 @@ fun ProjectAboutScreen(
         AlertDialog(
             onDismissRequest = { showLicenseDialog = false },
             modifier = Modifier.testTag("project_license_dialog"),
-            title = { Text(ProjectAbout.LICENSE_NAME) },
+            title = {
+                Text(
+                    text = ProjectAbout.LICENSE_NAME,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+            },
             text = {
                 Text(
                     text = "本项目源码采用 MIT License",
+                    modifier = Modifier.fillMaxWidth(),
                     color = IosSecondaryLabel,
+                    textAlign = TextAlign.Center,
                 )
             },
             confirmButton = {

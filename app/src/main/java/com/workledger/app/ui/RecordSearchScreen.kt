@@ -285,9 +285,9 @@ fun RecordSearchScreen(
     }
 
     if (showDeleteDialog) {
-        IosAlertDialog(
+        LedgerConfirmDialog(
             title = "删除选中的记录？",
-                    message = "将删除 ${selectedDates.size} 条记录，可在提示条撤销一次",
+            message = "将删除 ${selectedDates.size} 条记录，可在提示条撤销一次",
             confirmLabel = "删除",
             destructive = true,
             onConfirm = {

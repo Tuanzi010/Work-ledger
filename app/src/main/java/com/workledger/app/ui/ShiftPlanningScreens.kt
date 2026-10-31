@@ -623,7 +623,7 @@ fun ShiftTemplateEditorScreen(
     }
 
     if (showDeleteConfirmation && existing != null) {
-        IosAlertDialog(
+        LedgerConfirmDialog(
             title = "删除“${existing.name}”？",
             message = "历史记录会保留当时的班次快照；轮班周期使用中时无法删除",
             confirmLabel = "删除",
@@ -941,9 +941,9 @@ fun RotationPlanScreen(
     }
 
     if (showingClearConfirmation) {
-        IosAlertDialog(
+        LedgerConfirmDialog(
             title = "清除轮班周期？",
-        message = "未来日期不再显示轮班，已有记录保留",
+            message = "未来日期不再显示轮班，已有记录保留",
             confirmLabel = "清除",
             destructive = true,
             onConfirm = {

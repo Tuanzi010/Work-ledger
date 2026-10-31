@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.workledger.app.ui.theme.ElevatedBackground
 import com.workledger.app.ui.theme.IosBlue
 import com.workledger.app.ui.theme.IosBlueSoft
@@ -691,41 +692,65 @@ fun IosAlertDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
+    val miuix = LocalMiuixExperimentEnabled.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
         Surface(
             modifier = Modifier
+                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .widthIn(min = 270.dp, max = 320.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 36.dp),
-            shape = RoundedCornerShape(14.dp),
-            color = Color(0xFFF9F9F9),
+                .testTag("ledger_alert_dialog"),
+            shape = RoundedCornerShape(if (miuix) 24.dp else 18.dp),
+            color = if (miuix) Color.White else Color(0xFFF9F9F9),
             contentColor = IosLabel,
+            shadowElevation = 24.dp,
         ) {
-            Column {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         text = title,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                         color = IosLabel,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(5.dp))
+                    Spacer(Modifier.height(7.dp))
                     Text(
                         text = message,
+                        modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.bodySmall,
                         color = IosSecondaryLabel,
                         textAlign = TextAlign.Center,
+                        lineHeight = 19.sp,
                     )
                 }
                 IosDivider(startPadding = 0.dp)
-                Row(modifier = Modifier.heightIn(min = WorkLedgerTokens.TouchTarget)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = WorkLedgerTokens.TouchTarget),
+                ) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(role = Role.Button, onClick = onDismiss),
+                            .heightIn(min = WorkLedgerTokens.TouchTarget)
+                            .testTag("ledger_alert_dismiss")
+                            .clickable(role = Role.Button, onClick = onDismiss)
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -736,15 +761,17 @@ fun IosAlertDialog(
                     }
                     Box(
                         modifier = Modifier
-                            .fillMaxHeight()
                             .width(0.5.dp)
+                            .heightIn(min = WorkLedgerTokens.TouchTarget)
                             .background(IosSeparator.copy(alpha = 0.7f)),
                     )
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(role = Role.Button, onClick = onConfirm),
+                            .heightIn(min = WorkLedgerTokens.TouchTarget)
+                            .testTag("ledger_alert_confirm")
+                            .clickable(role = Role.Button, onClick = onConfirm)
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(

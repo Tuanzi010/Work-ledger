@@ -1,3 +1,6 @@
+import java.util.Properties
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -9,6 +12,34 @@ val hostUserHome = System.getenv("USERPROFILE")
     ?: System.getenv("HOME")
     ?: System.getProperty("user.home")
 
+val ledgerSigningDirectory = System.getenv("WORK_LEDGER_SIGNING_DIR")
+    ?.let(::File)
+    ?: File(project.rootDir.parentFile, "signing")
+val ledgerSigningFile = File(ledgerSigningDirectory, "signing.properties")
+val ledgerSigningProperties = Properties().apply {
+    if (ledgerSigningFile.isFile) {
+        ledgerSigningFile.reader(Charsets.UTF_8).use(::load)
+    }
+}
+fun Properties.secret(name: String): String? {
+    val encoded = getProperty("${name}Base64")
+    if (!encoded.isNullOrBlank()) {
+        return String(Base64.getDecoder().decode(encoded), Charsets.UTF_8)
+    }
+    return getProperty(name)
+}
+val ledgerKeystore = ledgerSigningProperties.getProperty("storeFile")
+    ?.let(::File)
+    ?.takeIf(File::isFile)
+val ledgerStorePassword = ledgerSigningProperties.secret("storePassword")
+val ledgerKeyAlias = ledgerSigningProperties.getProperty("keyAlias")
+val ledgerKeyPassword = ledgerSigningProperties.secret("keyPassword")
+    ?: ledgerStorePassword
+val hasLedgerSigning = ledgerKeystore != null &&
+    !ledgerStorePassword.isNullOrBlank() &&
+    !ledgerKeyAlias.isNullOrBlank() &&
+    !ledgerKeyPassword.isNullOrBlank()
+
 android {
     namespace = "com.workledger.app"
     compileSdk = 35
@@ -18,14 +49,33 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 43
-        versionName = "1.0"
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasLedgerSigning) {
+            create("ledger") {
+                storeFile = ledgerKeystore
+                storePassword = ledgerStorePassword
+                keyAlias = ledgerKeyAlias
+                keyPassword = ledgerKeyPassword
+            }
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            signingConfigs.findByName("ledger")?.let {
+                signingConfig = it
+            }
+        }
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("ledger")?.let {
+                signingConfig = it
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

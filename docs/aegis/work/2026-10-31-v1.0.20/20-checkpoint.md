@@ -3,7 +3,7 @@
 ## Baseline
 
 - Source: `E:\Program Files\Codex\2026-10-29\w\work\work-ledger`
-- Version: `1.0 / versionCode 43`
+- Version: `1.0.0 / versionCode 43`
 - Tests: 317 tests / 67 suites at handoff
 - Room v6, backup schema 6, CSV 17 columns
 - No git repository; use direct file edits and preserve existing generated outputs.
@@ -196,7 +196,20 @@ Full verification passed:
 - full gate passed again after the copy changes: 317 tests / 67 suites, 0 failures, 0 skipped; lint clean; assembleDebug successful
 - release notes, README, QA checklist and handoff were updated for this closeout
 
+### v1.0.0 final closeout — complete
+
+- versionName is `1.0.0`; versionCode remains 43
+- deletion confirmations use the shared centered dialog on day edit, batch delete, work delete, shift delete and rotation clear paths
+- the shared alert is constrained to 270–320dp, centers title/body/actions and keeps 48dp touch targets
+- Miuix on/off keeps the same dialog structure and text baselines; only corner radius and surface styling differ
+- the About Project repository row opens `https://github.com/Tuanzi010/jiyibi-work-ledger`
+- final quality gate passed: 321 tests / 68 suites, 0 failures, 0 errors, 0 skipped; lint clean; debug and release builds successful
+- release APK is signed with the project keystore certificate `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`
+- release APK is 8,610,870 bytes; SHA-256 is `2556ebb7b954436484838b42c18ac6aaab8535ae727519d311a0ea2e01a4e29a`
+- 79 page screenshots and 20 Miuix comparison screenshots are mirrored to `docs`
+- final APK and source ZIP hashes are recorded in `记一笔-v1.0.0-校验值.txt`
+
 ## Next step
 
-1. v1.0 is the current release. Only blocking defects may change source after packaging.
+1. v1.0.0 is the current release. Only blocking defects may change source after packaging.
 2. Real-device vendor acceptance remains explicitly pending: cold start, refresh-rate scheduling, thermal stability, power, touch sampling and IME overlap.

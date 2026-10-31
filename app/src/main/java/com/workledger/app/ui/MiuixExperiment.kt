@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox as MaterialCheckbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
@@ -23,7 +22,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Slider as MaterialSlider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch as MaterialSwitch
@@ -401,47 +399,13 @@ fun LedgerConfirmDialog(
     dismissLabel: String = "取消",
     destructive: Boolean = false,
 ) {
-    if (!LocalMiuixExperimentEnabled.current) {
-        IosAlertDialog(
-            title = title,
-            message = message,
-            confirmLabel = confirmLabel,
-            dismissLabel = dismissLabel,
-            destructive = destructive,
-            onConfirm = onConfirm,
-            onDismiss = onDismiss,
-        )
-        return
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-            )
-        },
-        text = {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = IosSecondaryLabel,
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(
-                    text = confirmLabel,
-                    color = if (destructive) IosRed else IosBlue,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = dismissLabel, color = IosSecondaryLabel)
-            }
-        },
-        shape = RoundedCornerShape(22.dp),
+    IosAlertDialog(
+        title = title,
+        message = message,
+        confirmLabel = confirmLabel,
+        dismissLabel = dismissLabel,
+        destructive = destructive,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }

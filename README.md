@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://t.me/DimensionID"><img src="https://img.shields.io/badge/Telegram-DimensionID-26A5E4?logo=telegram&logoColor=white" alt="Telegram" /></a>
-  <img src="https://img.shields.io/badge/Version-v1.0-2F80ED" alt="Version v1.0" />
+  <img src="https://img.shields.io/badge/Version-v1.0.0-2F80ED" alt="Version v1.0.0" />
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2EA44F" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Network-Offline-6B7280" alt="Offline" />
@@ -38,8 +38,8 @@
       <sub><b>我的</b> · 工作档案、收入与应用设置</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/github/04-project-about.png" width="300" alt="关于此项目" /><br/>
-      <sub><b>关于此项目</b> · GitHub 猫背景、MIT 与开源许可</sub>
+      <img src="docs/github/04-settings.png" width="300" alt="设置页面" /><br/>
+      <sub><b>设置</b> · 外观、实验、数据与安全</sub>
     </td>
   </tr>
 </table>
@@ -57,15 +57,17 @@
 - **本地优先**：不申请 `INTERNET` 权限，没有账号、云同步、广告或联网统计 SDK。
 - **细节适配**：Miuix 实验控件、液态玻璃、200% 字体、320dp、横屏、分屏、平板和折叠屏回归。
 
-## 获取源码
+## 下载
 
-```powershell
-git clone https://github.com/Tuanzi010/work-ledger.git
-cd work-ledger
-./gradlew assembleDebug
-```
+最新版本：**[v1.0.0 Release](https://github.com/Tuanzi010/jiyibi-work-ledger/releases/latest)**
 
-> APK 暂不随仓库或 Release 发布，请从源码构建，避免把本地 Debug 签名包误当成正式安装包。
+| 文件 | 说明 |
+| --- | --- |
+| `记一笔-v1.0.0.apk` | 可直接安装的 Release 签名 APK |
+| `记一笔-v1.0.0-工程源码.zip` | 对应本仓库的完整源码与文档快照 |
+| `SHA-256` | 见 Release 附件中的校验值文件 |
+
+> 当前使用项目 Release 签名，不是应用商店分发签名。
 
 ## 隐私与数据
 
@@ -90,6 +92,8 @@ cd work-ledger
 环境要求：JDK 17 或 21、Android SDK 35。
 
 ```powershell
+git clone https://github.com/Tuanzi010/jiyibi-work-ledger.git
+cd jiyibi-work-ledger
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
@@ -98,7 +102,7 @@ cd work-ledger
 ## 项目文档
 
 - [完整开发记录与版本历史](docs/README-FULL.md)
-- [v1.0 发布检查点](docs/aegis/work/2026-10-31-v1.0.20/20-checkpoint.md)
+- [v1.0.0 发布检查点](docs/aegis/work/2026-10-31-v1.0.20/20-checkpoint.md)
 - [MIT 许可证](LICENSE)
 
 ## 联系

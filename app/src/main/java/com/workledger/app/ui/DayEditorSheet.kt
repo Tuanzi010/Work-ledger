@@ -858,10 +858,14 @@ fun DayEditorSheet(
                     if (existing != null) {
                         Spacer(Modifier.height(8.dp))
                         TextButton(
-                            onClick = { showDeleteConfirmation = true },
+                            onClick = {
+                                keyboardController?.hide()
+                                showDeleteConfirmation = true
+                            },
                             modifier = Modifier
                                 .align(Alignment.CenterHorizontally)
-                                .heightIn(min = 48.dp),
+                                .heightIn(min = 48.dp)
+                                .testTag("delete_day_button"),
                         ) {
                             Text(
                                 text = "删除这条记录",
@@ -914,7 +918,7 @@ fun DayEditorSheet(
     }
 
     if (showDeleteConfirmation) {
-        IosAlertDialog(
+        LedgerConfirmDialog(
             title = "删除这天的记录？",
             message = "${date.monthValue}月${date.dayOfMonth}日的工时和备注会一起删除，删除后可在底部消息里撤销",
             confirmLabel = "删除",

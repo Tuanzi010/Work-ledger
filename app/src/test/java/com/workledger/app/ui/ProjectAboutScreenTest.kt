@@ -1,11 +1,15 @@
 package com.workledger.app.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import com.workledger.app.ui.theme.WorkLedgerTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -61,5 +65,33 @@ class ProjectAboutScreenTest {
             .performScrollTo()
             .performClick()
         assertTrue(openedLibraries)
+    }
+
+    @Test
+    fun repositoryRowOpensTheConfiguredGithubAddress() {
+        var openedUrl: String? = null
+        val uriHandler = object : UriHandler {
+            override fun openUri(uri: String) {
+                openedUrl = uri
+            }
+        }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+                WorkLedgerTheme {
+                    ProjectAboutScreen(
+                        onBack = {},
+                        onOpenSourceLicenses = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("project_repository_row")
+            .performScrollTo()
+            .performClick()
+
+        assertEquals(ProjectAbout.REPOSITORY_URL, openedUrl)
+        assertTrue(ProjectAbout.REPOSITORY_URL.startsWith("https://github.com/"))
+        assertTrue(ProjectAbout.REPOSITORY_URL.endsWith("/jiyibi-work-ledger"))
     }
 }

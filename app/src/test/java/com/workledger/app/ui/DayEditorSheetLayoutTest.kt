@@ -3,9 +3,11 @@ package com.workledger.app.ui
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,12 +18,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import com.workledger.app.domain.DayEditorPresentation
 import com.workledger.app.domain.DayStatus
 import com.workledger.app.domain.ShiftType
 import com.workledger.app.domain.UserSettings
 import com.workledger.app.domain.WorkDay
 import com.workledger.app.ui.theme.WorkLedgerTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -159,6 +164,82 @@ class DayEditorSheetLayoutTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("保存中…").assertIsDisplayed()
         composeRule.onNodeWithTag("save_day_button").assertIsNotEnabled()
+    }
+
+    @Test
+    fun deleteConfirmationIsCompactCenteredAndOnlyDeletesAfterConfirm() {
+        val date = LocalDate.of(2026, 10, 30)
+        var deletedDate: LocalDate? = null
+        composeRule.setContent {
+            WorkLedgerTheme {
+                DayEditorSheet(
+                    date = date,
+                    existing = WorkDay(
+                        date = date,
+                        status = DayStatus.WORKING,
+                        shift = ShiftType.DAY,
+                        totalMinutes = 480,
+                        regularMinutes = null,
+                        overtimeMinutes = null,
+                        startMinuteOfDay = 9 * 60,
+                        endMinuteOfDay = 18 * 60,
+                        breakMinutes = 60,
+                        timeRoundingMinutes = 5,
+                    ),
+                    copyCandidate = null,
+                    settings = UserSettings(onboardingComplete = true),
+                    templates = emptyList(),
+                    plannedSlot = null,
+                    isToday = true,
+                    onDismiss = {},
+                    onSave = {},
+                    onDelete = { deletedDate = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("delete_day_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        val card = composeRule.onNodeWithTag("ledger_alert_dialog")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+        val maximumWidth = with(composeRule.density) { 320.dp.roundToPx() }
+        assertTrue(
+            "删除确认弹窗不应铺满整屏，实际宽度 ${card.size.width}px",
+            card.size.width <= maximumWidth,
+        )
+
+        val cardCenterX = (card.boundsInRoot.left + card.boundsInRoot.right) / 2f
+        listOf("删除这天的记录？", "10月30日的工时和备注会一起删除，删除后可在底部消息里撤销")
+            .forEach { text ->
+                val bounds = composeRule.onNodeWithText(text)
+                    .assertIsDisplayed()
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+                assertEquals(
+                    "弹窗文本应水平居中：$text",
+                    cardCenterX,
+                    (bounds.left + bounds.right) / 2f,
+                    1f,
+                )
+            }
+        assertNull(deletedDate)
+
+        composeRule.onNodeWithTag("ledger_alert_dismiss").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("ledger_alert_dialog").assertCountEquals(0)
+        assertNull(deletedDate)
+
+        composeRule.onNodeWithTag("delete_day_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("ledger_alert_confirm").performClick()
+        composeRule.waitForIdle()
+        assertEquals(date, deletedDate)
+        composeRule.onAllNodesWithTag("ledger_alert_dialog").assertCountEquals(0)
     }
 
     @Test

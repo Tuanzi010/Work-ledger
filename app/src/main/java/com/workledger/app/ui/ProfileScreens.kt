@@ -1986,7 +1986,7 @@ fun WorkProfilesScreen(
         )
     }
     deleting?.let { profile ->
-        IosAlertDialog(
+        LedgerConfirmDialog(
             title = "删除“${profile.name}”？",
             message = "该工作的全部工时记录、班次模板和收入设置都会删除，" +
                 "且无法撤销，建议先导出完整备份",
