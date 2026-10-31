@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://t.me/DimensionID"><img src="https://img.shields.io/badge/Telegram-DimensionID-26A5E4?logo=telegram&logoColor=white" alt="Telegram" /></a>
-  <a href="https://github.com/Tuanzi010/work-ledger/releases"><img src="https://img.shields.io/badge/Release-v1.0-2F80ED" alt="Release v1.0" /></a>
+  <img src="https://img.shields.io/badge/Version-v1.0-2F80ED" alt="Version v1.0" />
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2EA44F" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Network-Offline-6B7280" alt="Offline" />
@@ -57,17 +57,15 @@
 - **本地优先**：不申请 `INTERNET` 权限，没有账号、云同步、广告或联网统计 SDK。
 - **细节适配**：Miuix 实验控件、液态玻璃、200% 字体、320dp、横屏、分屏、平板和折叠屏回归。
 
-## 下载
+## 获取源码
 
-最新版本：**[v1.0 Release](https://github.com/Tuanzi010/work-ledger/releases/latest)**
+```powershell
+git clone https://github.com/Tuanzi010/work-ledger.git
+cd work-ledger
+./gradlew assembleDebug
+```
 
-| 文件 | 说明 |
-| --- | --- |
-| `记一笔-v1.0-debug.apk` | 可直接安装的 Debug 签名 APK，适合本地验收与连续升级 |
-| `记一笔-v1.0-工程源码.zip` | 对应本仓库的完整源码与文档快照 |
-| `SHA-256` | 见 Release 附件中的校验值文件 |
-
-> 当前使用本地 Debug 签名，不是应用商店正式签名。安装前请在系统中允许来自浏览器的未知来源应用。
+> APK 暂不随仓库或 Release 发布，请从源码构建，避免把本地 Debug 签名包误当成正式安装包。
 
 ## 隐私与数据
 
