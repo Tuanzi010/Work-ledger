@@ -1,0 +1,37 @@
+package com.workledger.app.ui
+
+enum class MainTab(
+    val label: String,
+    val testTag: String,
+) {
+    RECORD("记时", "tab_record"),
+    STATISTICS("统计", "tab_stats"),
+    PROFILE("我的", "tab_profile"),
+}
+
+enum class ProfileRoute {
+    HOME,
+    SETTINGS,
+    EXPERIMENTAL,
+    PROFILES,
+    INCOME,
+    INCOME_ADJUSTMENTS,
+    WORK,
+    SHIFT_TEMPLATES,
+    TEMPLATE_EDITOR,
+    ROTATION,
+    HOLIDAYS,
+    REMINDERS,
+    SECURITY,
+    DATA_HEALTH,
+    ABOUT,
+    PROJECT_ABOUT,
+    OPEN_SOURCE,
+    OPEN_SOURCE_DETAIL,
+}
+
+enum class StatisticsRoute {
+    HOME,
+    RECORDS,
+    REPORTS,
+}

@@ -1,0 +1,1024 @@
+package com.workledger.app.data
+
+import com.workledger.app.domain.DayStatus
+import com.workledger.app.domain.DefaultShiftTemplates
+import com.workledger.app.domain.DayEditorPresentation
+import com.workledger.app.domain.CalendarOverride
+import com.workledger.app.domain.CalendarOverrideType
+import com.workledger.app.domain.ChinaHoliday
+import com.workledger.app.domain.HolidaySource
+import com.workledger.app.domain.IncomeMode
+import com.workledger.app.domain.IncomeAdjustment
+import com.workledger.app.domain.IncomeAdjustmentType
+import com.workledger.app.domain.LeavePortion
+import com.workledger.app.domain.LeaveType
+import com.workledger.app.domain.LiquidGlassIntensity
+import com.workledger.app.domain.RotationSlot
+import com.workledger.app.domain.ShiftColorKey
+import com.workledger.app.domain.ShiftTemplate
+import com.workledger.app.domain.ShiftType
+import com.workledger.app.domain.SurfaceOpacity
+import com.workledger.app.domain.TimeEntryMode
+import com.workledger.app.domain.UserSettings
+import com.workledger.app.domain.WorkDay
+import com.workledger.app.domain.WorkLedgerMath
+import com.workledger.app.domain.WorkProfile
+import com.workledger.app.domain.DEFAULT_PROFILE_ID
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+
+data class ProfileBackup(
+    val profile: WorkProfile,
+    val settings: UserSettings,
+)
+
+data class WorkLedgerBackup(
+    val appVersion: String,
+    val exportedAt: String,
+    val records: List<WorkDay>,
+    val shiftTemplates: List<ShiftTemplate>,
+    val settings: UserSettings,
+    val calendarOverrides: List<CalendarOverride> = emptyList(),
+    val holidayEntries: List<ChinaHoliday> = emptyList(),
+    val profiles: List<ProfileBackup> = emptyList(),
+    val activeProfileId: String = DEFAULT_PROFILE_ID,
+    val incomeAdjustments: List<IncomeAdjustment> = emptyList(),
+    val schemaVersion: Int = BackupCodec.SCHEMA_VERSION,
+    val backupScope: BackupScope = BackupScope.FULL,
+)
+
+data class StoredLedgerData(
+    val records: List<WorkDay>,
+    val shiftTemplates: List<ShiftTemplate>,
+    val calendarOverrides: List<CalendarOverride> = emptyList(),
+    val holidayEntries: List<ChinaHoliday> = emptyList(),
+    val profiles: List<WorkProfile> = emptyList(),
+    val incomeAdjustments: List<IncomeAdjustment> = emptyList(),
+)
+
+class BackupFormatException(message: String) : IllegalArgumentException(message)
+
+object BackupCodec {
+    const val FORMAT = "work-ledger-backup"
+    const val SCHEMA_VERSION = 6
+
+    /** 旧版缺少的日历或编辑器设置按安全默认值读取。 */
+    val SUPPORTED_SCHEMA_VERSIONS = setOf(1, 2, 3, 4, 5, 6)
+    const val MAX_BACKUP_CHARS = 8 * 1024 * 1024
+
+    fun encode(backup: WorkLedgerBackup): String {
+        val root = JSONObject()
+            .put("format", FORMAT)
+            .put("schemaVersion", SCHEMA_VERSION)
+            .put("appVersion", backup.appVersion)
+            .put("exportedAt", backup.exportedAt)
+            .put("backupScope", backup.backupScope.name)
+            .put("settings", settingsToJson(backup.settings))
+            .put(
+                "shiftTemplates",
+                JSONArray().apply {
+                    backup.shiftTemplates
+                        .sortedWith(
+                            compareBy<ShiftTemplate> { it.sortOrder }
+                                .thenBy { it.createdAt },
+                        )
+                        .forEach { template -> put(templateToJson(template)) }
+                },
+            )
+            .put(
+                "records",
+                JSONArray().apply {
+                    backup.records.sortedBy(WorkDay::date).forEach { day ->
+                        put(recordToJson(day))
+                    }
+                },
+            )
+            .put(
+                "calendarOverrides",
+                JSONArray().apply {
+                    backup.calendarOverrides.sortedBy { it.date }.forEach { override ->
+                        put(overrideToJson(override))
+                    }
+                },
+            )
+            .put(
+                "holidayEntries",
+                JSONArray().apply {
+                    backup.holidayEntries.sortedBy { it.start }.forEach { holiday ->
+                        put(holidayToJson(holiday))
+                    }
+                },
+            )
+            .put(
+                "profiles",
+                JSONArray().apply {
+                    backup.profiles
+                        .sortedWith(
+                            compareBy<ProfileBackup> { it.profile.sortOrder }
+                                .thenBy { it.profile.createdAt },
+                        )
+                        .forEach { profileBackup ->
+                            put(profileBackupToJson(profileBackup))
+                        }
+                },
+            )
+            .put("activeProfileId", backup.activeProfileId)
+            .put(
+                "incomeAdjustments",
+                JSONArray().apply {
+                    backup.incomeAdjustments
+                        .sortedWith(
+                            compareBy<IncomeAdjustment> { it.cycleStart }
+                                .thenBy { it.createdAt },
+                        )
+                        .forEach { adjustment ->
+                            put(adjustmentToJson(adjustment))
+                        }
+                },
+            )
+        return root.toString(2)
+    }
+
+    fun decode(text: String): WorkLedgerBackup {
+        if (text.isBlank()) {
+            throw BackupFormatException("备份文件为空")
+        }
+        if (text.length > MAX_BACKUP_CHARS) {
+            throw BackupFormatException("备份文件超过 8 MB")
+        }
+
+        return try {
+            decodeInternal(JSONObject(text))
+        } catch (error: BackupFormatException) {
+            throw error
+        } catch (_: Exception) {
+            throw BackupFormatException("备份文件结构不完整或内容已损坏")
+        }
+    }
+
+    private fun decodeInternal(root: JSONObject): WorkLedgerBackup {
+        if (root.optString("format") != FORMAT) {
+            throw BackupFormatException("这不是记一笔的完整备份文件")
+        }
+        val schemaVersion = root.optInt("schemaVersion", -1)
+        if (schemaVersion !in SUPPORTED_SCHEMA_VERSIONS) {
+            throw BackupFormatException("暂不支持这个备份格式版本")
+        }
+        val appVersion = root.requiredString("appVersion").also {
+            if (it.length > 40) throw BackupFormatException("备份版本信息无效")
+        }
+        val backupScope = root.optString("backupScope", BackupScope.FULL.name)
+            .let { stored ->
+                BackupScope.entries.firstOrNull { it.name == stored }
+                    ?: throw BackupFormatException("备份范围无效")
+            }
+        val exportedAt = root.requiredString("exportedAt")
+        runCatching { Instant.parse(exportedAt) }
+            .getOrElse { throw BackupFormatException("备份时间格式无效") }
+
+        val settings = settingsFromJson(root.requiredObject("settings"))
+        val profilesJson = root.optJSONArray("profiles")
+        val profileBackups = if (profilesJson == null || profilesJson.length() == 0) {
+            listOf(ProfileBackup(WorkProfile(), settings))
+        } else {
+            if (profilesJson.length() > 12) {
+                throw BackupFormatException("备份中的工作档案过多")
+            }
+            buildList {
+                for (index in 0 until profilesJson.length()) {
+                    add(
+                        profileBackupFromJson(
+                            profilesJson.requiredObject(index, "工作档案"),
+                        ),
+                    )
+                }
+            }
+        }
+        val profileIds = profileBackups.map { it.profile.id }.toSet()
+        if (profileIds.size != profileBackups.size) {
+            throw BackupFormatException("备份中存在重复的工作档案")
+        }
+        if (DEFAULT_PROFILE_ID !in profileIds) {
+            throw BackupFormatException("备份缺少默认工作档案")
+        }
+
+        val templatesJson = root.requiredArray("shiftTemplates")
+        if (templatesJson.length() > 500) {
+            throw BackupFormatException("备份中的班次模板过多")
+        }
+        val parsedTemplates = buildList {
+            for (index in 0 until templatesJson.length()) {
+                add(templateFromJson(templatesJson.requiredObject(index, "班次模板")))
+            }
+        }
+        if (parsedTemplates.any { it.profileId !in profileIds }) {
+            throw BackupFormatException("备份中的班次模板引用了不存在的工作档案")
+        }
+        val duplicateTemplateId = parsedTemplates
+            .groupingBy { template -> template.profileId to template.id }
+            .eachCount()
+            .entries
+            .firstOrNull { it.value > 1 }
+        if (duplicateTemplateId != null) {
+            throw BackupFormatException(
+                "备份中存在重复班次“${duplicateTemplateId.key.second}”",
+            )
+        }
+        val templates = ensureBuiltInsForProfiles(parsedTemplates, profileIds).also {
+            profileBackups.forEach { profileBackup ->
+                val ids = it
+                    .filter { template -> template.profileId == profileBackup.profile.id }
+                    .map(ShiftTemplate::id)
+                    .toSet()
+                validateSettingsReferences(profileBackup.settings, ids)
+            }
+        }
+
+        val recordsJson = root.requiredArray("records")
+        if (recordsJson.length() > 100_000) {
+            throw BackupFormatException("备份中的工时记录过多")
+        }
+        val parsedRecords = buildList {
+            for (index in 0 until recordsJson.length()) {
+                add(recordFromJson(recordsJson.requiredObject(index, "工时记录")))
+            }
+        }
+        val unknownRecordProfile = parsedRecords.firstOrNull {
+            it.profileId !in profileIds
+        }
+        if (unknownRecordProfile != null) {
+            throw BackupFormatException("备份中的工时记录引用了不存在的工作档案")
+        }
+        val duplicateDate = parsedRecords
+            .groupingBy { day -> day.profileId to day.date }
+            .eachCount()
+            .entries
+            .firstOrNull { it.value > 1 }
+        if (duplicateDate != null) {
+            throw BackupFormatException(
+                "备份中 ${duplicateDate.key.second} 存在重复记录",
+            )
+        }
+
+        // v1 备份不含以下小节，缺省即空列表，旧文件继续可导入。
+        val overridesJson = root.optJSONArray("calendarOverrides") ?: JSONArray()
+        if (overridesJson.length() > 3_000) {
+            throw BackupFormatException("备份中的自定义日历过多")
+        }
+        val parsedOverrides = buildList {
+            for (index in 0 until overridesJson.length()) {
+                add(
+                    overrideFromJson(
+                        overridesJson.requiredObject(index, "自定义日历"),
+                    ),
+                )
+            }
+        }
+        val duplicateOverride = parsedOverrides
+            .groupingBy { it.date }
+            .eachCount()
+            .entries
+            .firstOrNull { it.value > 1 }
+        if (duplicateOverride != null) {
+            throw BackupFormatException("备份中 ${duplicateOverride.key} 有重复的自定义日历标记")
+        }
+
+        val holidaysJson = root.optJSONArray("holidayEntries") ?: JSONArray()
+        if (holidaysJson.length() > 400) {
+            throw BackupFormatException("备份中的节假日数据过多")
+        }
+        val parsedHolidays = buildList {
+            for (index in 0 until holidaysJson.length()) {
+                add(
+                    holidayFromJson(
+                        holidaysJson.requiredObject(index, "节假日数据"),
+                    ),
+                )
+            }
+        }
+
+        val adjustmentsJson = root.optJSONArray("incomeAdjustments") ?: JSONArray()
+        if (adjustmentsJson.length() > 20_000) {
+            throw BackupFormatException("备份中的一次性收入调整过多")
+        }
+        val parsedAdjustments = buildList {
+            for (index in 0 until adjustmentsJson.length()) {
+                add(
+                    adjustmentFromJson(
+                        adjustmentsJson.requiredObject(index, "一次性收入调整"),
+                        profileIds,
+                    ),
+                )
+            }
+        }
+        val duplicateAdjustmentId = parsedAdjustments
+            .filter { it.id > 0 }
+            .groupingBy(IncomeAdjustment::id)
+            .eachCount()
+            .entries
+            .firstOrNull { it.value > 1 }
+        if (duplicateAdjustmentId != null) {
+            throw BackupFormatException("备份中存在重复的一次性收入调整")
+        }
+
+        return WorkLedgerBackup(
+            appVersion = appVersion,
+            exportedAt = exportedAt,
+            records = parsedRecords.sortedBy(WorkDay::date),
+            shiftTemplates = templates,
+            settings = settings,
+            calendarOverrides = parsedOverrides.sortedBy { it.date },
+            holidayEntries = parsedHolidays.sortedBy { it.start },
+            profiles = profileBackups.sortedWith(
+                compareBy<ProfileBackup> { it.profile.sortOrder }
+                    .thenBy { it.profile.createdAt },
+            ),
+            activeProfileId = root.optString("activeProfileId", DEFAULT_PROFILE_ID)
+                .takeIf(profileIds::contains)
+                ?: DEFAULT_PROFILE_ID,
+            incomeAdjustments = parsedAdjustments.sortedWith(
+                compareBy<IncomeAdjustment> { it.cycleStart }
+                    .thenBy { it.createdAt },
+            ),
+            schemaVersion = schemaVersion,
+            backupScope = backupScope,
+        )
+    }
+
+    internal fun settingsToJson(settings: UserSettings): JSONObject = JSONObject()
+        .put("onboardingComplete", settings.onboardingComplete)
+        .put("standardMinutes", settings.standardMinutes)
+        .put(
+            "workdays",
+            JSONArray(settings.workdays.map(DayOfWeek::getValue).sorted()),
+        )
+        .put("defaultShift", settings.defaultShift.name)
+        .put("incomeMode", settings.incomeMode.name)
+        .put("hourlyRateCents", settings.hourlyRateCents)
+        .put("monthlySalaryCents", settings.monthlySalaryCents)
+        .put("workdayOvertimeMultiplierBp", settings.workdayOvertimeMultiplierBp)
+        .put("offdayOvertimeMultiplierBp", settings.offdayOvertimeMultiplierBp)
+        .put("fixedAllowanceCents", settings.fixedAllowanceCents)
+        .put("attendanceBonusCents", settings.attendanceBonusCents)
+        .put("mealAllowanceCents", settings.mealAllowanceCents)
+        .put("transportAllowanceCents", settings.transportAllowanceCents)
+        .put("deductionCents", settings.deductionCents)
+        .put("monthlyIncomeTargetCents", settings.monthlyIncomeTargetCents)
+        .put("monthlyTargetMinutes", settings.monthlyTargetMinutes)
+        .put("payCycleStartDay", settings.payCycleStartDay)
+        .put("payCycleEndDay", settings.payCycleEndDay)
+        .put("defaultTimeEntryMode", settings.defaultTimeEntryMode.name)
+        .put("timeRoundingMinutes", settings.timeRoundingMinutes)
+        .put("dayEditorPresentation", settings.dayEditorPresentation.name)
+        .put("reduceMotion", settings.reduceMotion)
+        .put("liquidGlassEnabled", settings.liquidGlassEnabled)
+        .put(
+            "topBarBackgroundOpacityPercent",
+            settings.topBarBackgroundOpacityPercent,
+        )
+        .put(
+            "bottomBarBackgroundOpacityPercent",
+            settings.bottomBarBackgroundOpacityPercent,
+        )
+        .put(
+            "sheetBackgroundOpacityPercent",
+            settings.sheetBackgroundOpacityPercent,
+        )
+        .put(
+            "liquidGlassIntensityPercent",
+            settings.liquidGlassIntensityPercent,
+        )
+        // Keep the v1.0.10 aliases so older versions can still read the
+        // migrated base-surface values from a newer backup.
+        .put(
+            "liquidGlassTopOpacityPercent",
+            settings.topBarBackgroundOpacityPercent,
+        )
+        .put(
+            "liquidGlassBottomOpacityPercent",
+            settings.bottomBarBackgroundOpacityPercent,
+        )
+        .put("miuixExperimentalEnabled", settings.miuixExperimentalEnabled)
+        .put("endOfDayReminderEnabled", settings.endOfDayReminderEnabled)
+        .put(
+            "endOfDayReminderMinuteOfDay",
+            settings.endOfDayReminderMinuteOfDay,
+        )
+        .put("reminderWorkdaysOnly", settings.reminderWorkdaysOnly)
+        .put("monthEndReminderEnabled", settings.monthEndReminderEnabled)
+        .put("backupReminderEnabled", settings.backupReminderEnabled)
+        .put("backupReminderIntervalDays", settings.backupReminderIntervalDays)
+        .put(
+            "backupReminderAnchorEpochDay",
+            settings.backupReminderAnchorEpochDay ?: JSONObject.NULL,
+        )
+        .put("rotationSequence", JSONArray(settings.rotationSequence))
+        .put(
+            "rotationAnchorDate",
+            settings.rotationAnchorDate?.toString() ?: JSONObject.NULL,
+        )
+
+    internal fun settingsFromJson(json: JSONObject): UserSettings {
+        val workdaysJson = json.requiredArray("workdays")
+        val workdays = buildSet {
+            for (index in 0 until workdaysJson.length()) {
+                val value = workdaysJson.optInt(index, -1)
+                val day = DayOfWeek.values().firstOrNull { it.value == value }
+                    ?: throw BackupFormatException("备份中的工作日设置无效")
+                add(day)
+            }
+        }
+        if (workdays.isEmpty()) {
+            throw BackupFormatException("备份中的工作日不能为空")
+        }
+
+        val rotationJson = json.requiredArray("rotationSequence")
+        if (rotationJson.length() > 60) {
+            throw BackupFormatException("备份中的轮班周期最多 60 项")
+        }
+        val rotation = buildList {
+            for (index in 0 until rotationJson.length()) {
+                val encoded = rotationJson.optString(index)
+                RotationSlot.decode(encoded)
+                    ?: throw BackupFormatException("备份中的轮班项目无效")
+                add(encoded)
+            }
+        }
+        val anchorText = json.nullableString("rotationAnchorDate")
+        val anchor = anchorText?.let { stored ->
+            runCatching { LocalDate.parse(stored) }
+                .getOrElse { throw BackupFormatException("轮班开始日期无效") }
+        }
+        if (rotation.isNotEmpty() && anchor == null) {
+            throw BackupFormatException("轮班周期缺少开始日期")
+        }
+        if (rotation.isEmpty() && anchor != null) {
+            throw BackupFormatException("轮班开始日期缺少轮班项目")
+        }
+        val dayEditorPresentation = json.nullableString("dayEditorPresentation")
+            ?.let { stored ->
+                DayEditorPresentation.values().firstOrNull { it.name == stored }
+                    ?: throw BackupFormatException("备份中的记一笔面板设置无效")
+            }
+            ?: DayEditorPresentation.HALF
+
+        val settings = UserSettings(
+            onboardingComplete = json.requiredBoolean("onboardingComplete"),
+            standardMinutes = json.requiredInt("standardMinutes"),
+            workdays = workdays,
+            defaultShift = json.requiredEnum("defaultShift"),
+            incomeMode = json.requiredEnum("incomeMode"),
+            hourlyRateCents = json.requiredInt("hourlyRateCents"),
+            monthlySalaryCents = json.requiredInt("monthlySalaryCents"),
+            workdayOvertimeMultiplierBp =
+                json.requiredInt("workdayOvertimeMultiplierBp"),
+            offdayOvertimeMultiplierBp =
+                json.requiredInt("offdayOvertimeMultiplierBp"),
+            fixedAllowanceCents = json.requiredInt("fixedAllowanceCents"),
+            attendanceBonusCents = json.requiredInt("attendanceBonusCents"),
+            mealAllowanceCents = json.requiredInt("mealAllowanceCents"),
+            transportAllowanceCents = json.requiredInt("transportAllowanceCents"),
+            deductionCents = json.requiredInt("deductionCents"),
+            monthlyIncomeTargetCents = json.requiredInt("monthlyIncomeTargetCents"),
+            monthlyTargetMinutes = json.requiredInt("monthlyTargetMinutes"),
+            payCycleStartDay = json.requiredInt("payCycleStartDay"),
+            payCycleEndDay = json.requiredInt("payCycleEndDay"),
+            defaultTimeEntryMode = json.requiredEnum("defaultTimeEntryMode"),
+            timeRoundingMinutes = json.requiredInt("timeRoundingMinutes"),
+            dayEditorPresentation = dayEditorPresentation,
+            reduceMotion = json.optBoolean("reduceMotion", false),
+            liquidGlassEnabled = json.optBoolean("liquidGlassEnabled", false),
+            topBarBackgroundOpacityPercent = SurfaceOpacity.normalize(
+                json.optInt(
+                    "topBarBackgroundOpacityPercent",
+                    json.optInt(
+                        "liquidGlassTopOpacityPercent",
+                        SurfaceOpacity.DEFAULT_TOP_PERCENT,
+                    ),
+                ),
+            ),
+            bottomBarBackgroundOpacityPercent = SurfaceOpacity.normalize(
+                json.optInt(
+                    "bottomBarBackgroundOpacityPercent",
+                    json.optInt(
+                        "liquidGlassBottomOpacityPercent",
+                        SurfaceOpacity.DEFAULT_BOTTOM_PERCENT,
+                    ),
+                ),
+            ),
+            sheetBackgroundOpacityPercent = SurfaceOpacity.normalize(
+                json.optInt(
+                    "sheetBackgroundOpacityPercent",
+                    SurfaceOpacity.DEFAULT_SHEET_PERCENT,
+                ),
+            ),
+            liquidGlassIntensityPercent = LiquidGlassIntensity.normalize(
+                json.optInt(
+                    "liquidGlassIntensityPercent",
+                    LiquidGlassIntensity.DEFAULT_PERCENT,
+                ),
+            ),
+            miuixExperimentalEnabled = json.optBoolean(
+                "miuixExperimentalEnabled",
+                false,
+            ),
+            endOfDayReminderEnabled =
+                json.optBoolean("endOfDayReminderEnabled", false),
+            endOfDayReminderMinuteOfDay =
+                json.optInt("endOfDayReminderMinuteOfDay", 18 * 60),
+            reminderWorkdaysOnly = json.optBoolean("reminderWorkdaysOnly", true),
+            monthEndReminderEnabled =
+                json.optBoolean("monthEndReminderEnabled", false),
+            backupReminderEnabled =
+                json.optBoolean("backupReminderEnabled", false),
+            backupReminderIntervalDays =
+                json.optInt("backupReminderIntervalDays", 30),
+            backupReminderAnchorEpochDay = if (
+                json.has("backupReminderAnchorEpochDay") &&
+                !json.isNull("backupReminderAnchorEpochDay")
+            ) {
+                json.optLong("backupReminderAnchorEpochDay")
+            } else {
+                null
+            },
+            rotationSequence = rotation,
+            rotationAnchorDate = anchor,
+        )
+        validateSettings(settings)
+        return settings
+    }
+
+    private fun validateSettings(settings: UserSettings) {
+        if (settings.standardMinutes !in 30..WorkLedgerMath.MAX_DAY_MINUTES) {
+            throw BackupFormatException("备份中的标准工时超出范围")
+        }
+        if (settings.hourlyRateCents !in 0..WorkLedgerMath.MAX_HOURLY_RATE_CENTS) {
+            throw BackupFormatException("备份中的时薪超出范围")
+        }
+        val moneyValues = listOf(
+            settings.monthlySalaryCents,
+            settings.fixedAllowanceCents,
+            settings.attendanceBonusCents,
+            settings.mealAllowanceCents,
+            settings.transportAllowanceCents,
+            settings.deductionCents,
+            settings.monthlyIncomeTargetCents,
+        )
+        if (moneyValues.any { it !in 0..WorkLedgerMath.MAX_MONEY_CENTS }) {
+            throw BackupFormatException("备份中的收入金额超出范围")
+        }
+        if (
+            settings.workdayOvertimeMultiplierBp !in 100..500 ||
+            settings.offdayOvertimeMultiplierBp !in 100..500
+        ) {
+            throw BackupFormatException("备份中的加班倍率超出范围")
+        }
+        if (settings.monthlyTargetMinutes !in 0..WorkLedgerMath.MAX_TARGET_MINUTES) {
+            throw BackupFormatException("备份中的工时目标超出范围")
+        }
+        if (settings.endOfDayReminderMinuteOfDay !in 0..(24 * 60 - 1)) {
+            throw BackupFormatException("备份中的下班提醒时间无效")
+        }
+        if (settings.backupReminderIntervalDays !in 1..365) {
+            throw BackupFormatException("备份中的备份提醒间隔无效")
+        }
+        if (
+            settings.payCycleStartDay !in 1..31 ||
+            settings.payCycleEndDay !in 1..31
+        ) {
+            throw BackupFormatException("备份中的工资周期日期超出范围")
+        }
+        if (settings.timeRoundingMinutes !in WorkLedgerMath.supportedTimeRounding) {
+            throw BackupFormatException("备份中的时间取整规则无效")
+        }
+    }
+
+    private fun validateSettingsReferences(
+        settings: UserSettings,
+        templateIds: Set<String>,
+    ) {
+        val missing = settings.rotationSequence
+            .mapNotNull(RotationSlot::decode)
+            .filterIsInstance<RotationSlot.Shift>()
+            .map(RotationSlot.Shift::templateId)
+            .filterNot(templateIds::contains)
+        if (missing.isNotEmpty()) {
+            throw BackupFormatException("轮班引用了备份中不存在的班次")
+        }
+    }
+
+    private fun ensureBuiltInsForProfiles(
+        templates: List<ShiftTemplate>,
+        profileIds: Set<String>,
+    ): List<ShiftTemplate> {
+        val byKey = templates
+            .associateBy { template -> template.profileId to template.id }
+            .toMutableMap()
+        profileIds.forEach { profileId ->
+            DefaultShiftTemplates.all.forEach { builtIn ->
+                val key = profileId to builtIn.id
+                byKey[key] = byKey[key]?.copy(profileId = profileId, builtIn = true)
+                    ?: builtIn.copy(profileId = profileId)
+            }
+        }
+        return byKey.values.sortedWith(
+            compareBy<ShiftTemplate> { it.profileId }
+                .thenBy { it.sortOrder }
+                .thenBy { it.createdAt },
+        )
+    }
+
+    private fun profileBackupToJson(profileBackup: ProfileBackup): JSONObject = JSONObject()
+        .put("id", profileBackup.profile.id)
+        .put("name", profileBackup.profile.name)
+        .put("colorKey", profileBackup.profile.colorKey.name)
+        .put("sortOrder", profileBackup.profile.sortOrder)
+        .put("createdAt", profileBackup.profile.createdAt)
+        .put("updatedAt", profileBackup.profile.updatedAt)
+        .put("settings", settingsToJson(profileBackup.settings))
+
+    private fun profileBackupFromJson(json: JSONObject): ProfileBackup {
+        val id = json.requiredString("id")
+        if (id.isBlank() || id.length > 80) {
+            throw BackupFormatException("工作档案 ID 无效")
+        }
+        val name = json.requiredString("name").trim()
+        if (name.isEmpty() || name.length > 20) {
+            throw BackupFormatException("工作档案名称无效")
+        }
+        val colorKey = json.requiredEnum<ShiftColorKey>("colorKey")
+        val sortOrder = json.requiredInt("sortOrder")
+        val createdAt = json.requiredLong("createdAt")
+        val updatedAt = json.requiredLong("updatedAt")
+        if (sortOrder < 0 || createdAt < 0 || updatedAt < 0) {
+            throw BackupFormatException("工作档案时间或排序无效")
+        }
+        return ProfileBackup(
+            profile = WorkProfile(
+                id = id,
+                name = name,
+                colorKey = colorKey,
+                sortOrder = sortOrder,
+                createdAt = createdAt,
+                updatedAt = updatedAt,
+            ),
+            settings = settingsFromJson(json.requiredObject("settings")),
+        )
+    }
+
+    private fun templateToJson(template: ShiftTemplate): JSONObject = JSONObject()
+        .put("id", template.id)
+        .put("profileId", template.profileId)
+        .put("name", template.name)
+        .put("shortLabel", template.shortLabel)
+        .put("colorKey", template.colorKey.name)
+        .put("startMinuteOfDay", template.startMinuteOfDay)
+        .put("endMinuteOfDay", template.endMinuteOfDay)
+        .put("breakMinutes", template.breakMinutes)
+        .put("timeRoundingMinutes", template.timeRoundingMinutes)
+        .put("builtIn", template.builtIn)
+        .put("sortOrder", template.sortOrder)
+        .put("createdAt", template.createdAt)
+        .put("updatedAt", template.updatedAt)
+
+    private fun templateFromJson(json: JSONObject): ShiftTemplate {
+        val template = ShiftTemplate(
+            id = json.requiredString("id").also {
+                if (it.length > 80) throw BackupFormatException("班次 ID 过长")
+            },
+            profileId = json.optString("profileId", DEFAULT_PROFILE_ID).also {
+                if (it.length > 80) throw BackupFormatException("工作档案 ID 过长")
+            },
+            name = json.requiredString("name"),
+            shortLabel = json.requiredString("shortLabel"),
+            colorKey = json.requiredEnum("colorKey"),
+            startMinuteOfDay = json.requiredInt("startMinuteOfDay"),
+            endMinuteOfDay = json.requiredInt("endMinuteOfDay"),
+            breakMinutes = json.requiredInt("breakMinutes"),
+            timeRoundingMinutes = json.requiredInt("timeRoundingMinutes"),
+            builtIn = json.requiredBoolean("builtIn"),
+            sortOrder = json.requiredInt("sortOrder"),
+            createdAt = json.requiredLong("createdAt"),
+            updatedAt = json.requiredLong("updatedAt"),
+        )
+        if (
+            template.name.isBlank() ||
+            template.name.length > 20 ||
+            template.shortLabel.isBlank() ||
+            template.shortLabel.length > 4 ||
+            template.calculation == null ||
+            template.breakMinutes !in 0..WorkLedgerMath.MAX_DAY_MINUTES ||
+            template.timeRoundingMinutes !in WorkLedgerMath.supportedTimeRounding ||
+            template.sortOrder < 0 ||
+            template.createdAt < 0 ||
+            template.updatedAt < 0
+        ) {
+            throw BackupFormatException("备份中的班次“${template.name}”无效")
+        }
+        return template
+    }
+
+    private fun adjustmentToJson(adjustment: IncomeAdjustment): JSONObject = JSONObject()
+        .put("id", adjustment.id)
+        .put("profileId", adjustment.profileId)
+        .put("cycleStart", adjustment.cycleStart.toString())
+        .put("cycleEnd", adjustment.cycleEnd.toString())
+        .put("type", adjustment.type.name)
+        .put("amountCents", adjustment.amountCents)
+        .put("note", adjustment.note)
+        .put("createdAt", adjustment.createdAt)
+        .put("updatedAt", adjustment.updatedAt)
+
+    private fun adjustmentFromJson(
+        json: JSONObject,
+        profileIds: Set<String>,
+    ): IncomeAdjustment {
+        val id = json.optLong("id", 0L)
+        if (id < 0) throw BackupFormatException("一次性收入调整 ID 无效")
+        val profileId = json.requiredString("profileId")
+        if (profileId !in profileIds) {
+            throw BackupFormatException("一次性收入调整引用了不存在的工作档案")
+        }
+        val start = runCatching { LocalDate.parse(json.requiredString("cycleStart")) }
+            .getOrElse { throw BackupFormatException("一次性收入调整周期开始日期无效") }
+        val end = runCatching { LocalDate.parse(json.requiredString("cycleEnd")) }
+            .getOrElse { throw BackupFormatException("一次性收入调整周期结束日期无效") }
+        if (end.isBefore(start)) {
+            throw BackupFormatException("一次性收入调整周期结束日期早于开始日期")
+        }
+        val type = json.requiredEnum<IncomeAdjustmentType>("type")
+        val amount = json.requiredLong("amountCents")
+        if (amount !in 1..WorkLedgerMath.MAX_MONEY_CENTS.toLong()) {
+            throw BackupFormatException("一次性收入调整金额超出范围")
+        }
+        val note = json.stringValue("note")
+        if (note.length > 200) {
+            throw BackupFormatException("一次性收入调整备注超过 200 个字")
+        }
+        val createdAt = json.requiredLong("createdAt")
+        val updatedAt = json.requiredLong("updatedAt")
+        if (createdAt < 0 || updatedAt < 0) {
+            throw BackupFormatException("一次性收入调整时间戳无效")
+        }
+        return IncomeAdjustment(
+            id = id,
+            profileId = profileId,
+            cycleStart = start,
+            cycleEnd = end,
+            type = type,
+            amountCents = amount,
+            note = note,
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+        )
+    }
+
+    private fun recordToJson(day: WorkDay): JSONObject = JSONObject()
+        .put("profileId", day.profileId)
+        .put("date", day.date.toString())
+        .put("status", day.status.name)
+        .put("shift", day.shift.name)
+        .put("totalMinutes", day.totalMinutes)
+        .put("regularMinutes", day.regularMinutes ?: JSONObject.NULL)
+        .put("overtimeMinutes", day.overtimeMinutes ?: JSONObject.NULL)
+        .put("startMinuteOfDay", day.startMinuteOfDay ?: JSONObject.NULL)
+        .put("endMinuteOfDay", day.endMinuteOfDay ?: JSONObject.NULL)
+        .put("breakMinutes", day.breakMinutes ?: JSONObject.NULL)
+        .put("timeRoundingMinutes", day.timeRoundingMinutes ?: JSONObject.NULL)
+        .put("shiftTemplateId", day.shiftTemplateId ?: JSONObject.NULL)
+        .put("shiftTemplateName", day.shiftTemplateName ?: JSONObject.NULL)
+        .put("shiftShortLabel", day.shiftShortLabel ?: JSONObject.NULL)
+        .put("shiftColorKey", day.shiftColorKey?.name ?: JSONObject.NULL)
+        .put("leaveType", day.leaveType?.name ?: JSONObject.NULL)
+        .put("leavePortion", day.leavePortion.name)
+        .put("leavePaid", day.leavePaid)
+        .put("note", day.note)
+        .put("createdAt", day.createdAt)
+        .put("updatedAt", day.updatedAt)
+
+    private fun recordFromJson(json: JSONObject): WorkDay {
+        val date = runCatching { LocalDate.parse(json.requiredString("date")) }
+            .getOrElse { throw BackupFormatException("备份中存在无效日期") }
+        val status = json.requiredEnum<DayStatus>("status")
+        val shift = json.requiredEnum<ShiftType>("shift")
+        val total = json.requiredInt("totalMinutes")
+        val regular = json.nullableInt("regularMinutes")
+        val overtime = json.nullableInt("overtimeMinutes")
+        val start = json.nullableInt("startMinuteOfDay")
+        val end = json.nullableInt("endMinuteOfDay")
+        val breakMinutes = json.nullableInt("breakMinutes")
+        val rounding = json.nullableInt("timeRoundingMinutes")
+        val templateId = json.nullableString("shiftTemplateId")
+        val templateName = json.nullableString("shiftTemplateName")
+        val shortLabel = json.nullableString("shiftShortLabel")
+        val colorKey = json.nullableString("shiftColorKey")?.let { stored ->
+            ShiftColorKey.values().firstOrNull { it.name == stored }
+                ?: throw BackupFormatException("备份中的班次颜色无效")
+        }
+        val leaveType = json.nullableString("leaveType")?.let { stored ->
+            LeaveType.values().firstOrNull { it.name == stored }
+                ?: throw BackupFormatException("备份中的请假类型无效")
+        }
+        val leavePortion = json.optString("leavePortion", LeavePortion.FULL.name)
+            .let { stored ->
+                LeavePortion.values().firstOrNull { it.name == stored }
+                    ?: throw BackupFormatException("备份中的请假时长无效")
+            }
+        val leavePaid = if (json.has("leavePaid") && !json.isNull("leavePaid")) {
+            json.getBoolean("leavePaid")
+        } else {
+            false
+        }
+        val note = json.stringValue("note")
+        val createdAt = json.requiredLong("createdAt")
+        val updatedAt = json.requiredLong("updatedAt")
+
+        if (total !in 0..WorkLedgerMath.MAX_DAY_MINUTES) {
+            throw BackupFormatException("$date 的工时超出范围")
+        }
+        if (status == DayStatus.WORKING && total <= 0) {
+            throw BackupFormatException("$date 的上班记录缺少有效工时")
+        }
+        if (status != DayStatus.WORKING && total != 0) {
+            throw BackupFormatException("$date 的休息或请假记录不应包含工时")
+        }
+        if (regular != null && regular !in 0..total) {
+            throw BackupFormatException("$date 的正常工时超出范围")
+        }
+        if (overtime != null && overtime !in 0..total) {
+            throw BackupFormatException("$date 的加班工时超出范围")
+        }
+        if ((start == null) != (end == null)) {
+            throw BackupFormatException("$date 的起止时间不完整")
+        }
+        if (start != null && end != null) {
+            val timed = WorkLedgerMath.calculateTimedWork(
+                startMinuteOfDay = start,
+                endMinuteOfDay = end,
+                breakMinutes = breakMinutes ?: 0,
+                timeRoundingMinutes = rounding ?: 1,
+            ) ?: throw BackupFormatException("$date 的起止时间无效")
+            if (timed.roundedMinutes != total) {
+                throw BackupFormatException("$date 的起止时间与总工时不一致")
+            }
+        }
+        if (breakMinutes != null && breakMinutes !in 0..WorkLedgerMath.MAX_DAY_MINUTES) {
+            throw BackupFormatException("$date 的休息时长超出范围")
+        }
+        if (rounding != null && rounding !in WorkLedgerMath.supportedTimeRounding) {
+            throw BackupFormatException("$date 的时间取整规则无效")
+        }
+        if (note.length > 200) {
+            throw BackupFormatException("$date 的备注超过 200 个字")
+        }
+        if (
+            (templateId != null && templateId.length > 80) ||
+            (templateName != null && templateName.length > 40) ||
+            (shortLabel != null && shortLabel.length > 4) ||
+            createdAt < 0 ||
+            updatedAt < 0
+        ) {
+            throw BackupFormatException("$date 的班次快照或时间戳无效")
+        }
+
+        return WorkDay(
+            profileId = json.optString("profileId", DEFAULT_PROFILE_ID).also {
+                if (it.length > 80) throw BackupFormatException("$date 的工作档案无效")
+            },
+            date = date,
+            status = status,
+            shift = shift,
+            totalMinutes = total,
+            regularMinutes = regular,
+            overtimeMinutes = overtime,
+            startMinuteOfDay = start,
+            endMinuteOfDay = end,
+            breakMinutes = breakMinutes,
+            timeRoundingMinutes = rounding,
+            shiftTemplateId = templateId,
+            shiftTemplateName = templateName,
+            shiftShortLabel = shortLabel,
+            shiftColorKey = colorKey,
+            leaveType = leaveType.takeIf { status == DayStatus.LEAVE },
+            leavePortion = leavePortion.takeIf { status == DayStatus.LEAVE }
+                ?: LeavePortion.FULL,
+            leavePaid = leavePaid && status == DayStatus.LEAVE,
+            note = note,
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+        )
+    }
+
+    private fun JSONObject.requiredObject(key: String): JSONObject =
+        optJSONObject(key) ?: throw BackupFormatException("备份缺少 $key")
+
+    private fun overrideToJson(override: CalendarOverride): JSONObject = JSONObject()
+        .put("date", override.date.toString())
+        .put("type", override.type.name)
+        .put("label", override.label)
+        .put("note", override.note)
+        .put("createdAt", override.createdAt)
+        .put("updatedAt", override.updatedAt)
+
+    private fun overrideFromJson(json: JSONObject): CalendarOverride {
+        val date = runCatching { LocalDate.parse(json.requiredString("date")) }
+            .getOrElse { throw BackupFormatException("自定义日历日期无效") }
+        val type = enumValues<CalendarOverrideType>().firstOrNull { it.name == json.requiredString("type") }
+            ?: throw BackupFormatException("自定义日历类型无效")
+        return CalendarOverride(
+            date = date,
+            type = type,
+            label = json.requiredStringOrNull("label").orEmpty().take(CalendarRepository.MAX_LABEL),
+            note = json.requiredStringOrNull("note").orEmpty().take(CalendarRepository.MAX_NOTE),
+            createdAt = json.requiredLong("createdAt"),
+            updatedAt = json.requiredLong("updatedAt"),
+        )
+    }
+
+    private fun holidayToJson(holiday: ChinaHoliday): JSONObject = JSONObject()
+        .put("name", holiday.name)
+        .put("start", holiday.start.toString())
+        .put("end", holiday.end.toString())
+        .put(
+            "makeupWorkdays",
+            JSONArray(holiday.makeupWorkdays.sorted().map(LocalDate::toString)),
+        )
+        .put("confirmed", holiday.isConfirmed)
+
+    private fun holidayFromJson(json: JSONObject): ChinaHoliday {
+        val name = json.requiredString("name").take(HolidayUpdatePackCodec.MAX_NAME_LENGTH)
+        val start = runCatching { LocalDate.parse(json.requiredString("start")) }
+            .getOrElse { throw BackupFormatException("节假日开始日期无效") }
+        val end = runCatching { LocalDate.parse(json.requiredString("end")) }
+            .getOrElse { throw BackupFormatException("节假日结束日期无效") }
+        if (end.isBefore(start)) {
+            throw BackupFormatException("节假日 $name 的结束日期早于开始日期")
+        }
+        val makeupJson = json.optJSONArray("makeupWorkdays") ?: JSONArray()
+        val makeup = buildSet {
+            for (index in 0 until makeupJson.length()) {
+                add(
+                    runCatching { LocalDate.parse(makeupJson.optString(index)) }
+                        .getOrElse { throw BackupFormatException("节假日 $name 的补班日期无效") },
+                )
+            }
+        }
+        return ChinaHoliday(
+            name = name,
+            start = start,
+            end = end,
+            makeupWorkdays = makeup,
+            isConfirmed = json.requiredBoolean("confirmed"),
+            source = HolidaySource.IMPORTED,
+        )
+    }
+
+    private fun JSONObject.requiredStringOrNull(key: String): String? =
+        if (!has(key) || isNull(key)) null else getString(key)
+
+    private fun JSONObject.requiredArray(key: String): JSONArray =
+        optJSONArray(key) ?: throw BackupFormatException("备份缺少 $key")
+
+    private fun JSONArray.requiredObject(index: Int, label: String): JSONObject =
+        optJSONObject(index)
+            ?: throw BackupFormatException("备份中的$label 第 ${index + 1} 项无效")
+
+    private fun JSONObject.requiredString(key: String): String =
+        optString(key).takeIf(String::isNotBlank)
+            ?: throw BackupFormatException("备份缺少 $key")
+
+    private fun JSONObject.stringValue(key: String): String =
+        if (has(key) && !isNull(key)) getString(key) else {
+            throw BackupFormatException("备份缺少 $key")
+        }
+
+    private fun JSONObject.nullableString(key: String): String? =
+        if (!has(key) || isNull(key)) null else getString(key)
+
+    private fun JSONObject.requiredBoolean(key: String): Boolean =
+        if (has(key) && !isNull(key)) getBoolean(key) else {
+            throw BackupFormatException("备份缺少 $key")
+        }
+
+    private fun JSONObject.requiredInt(key: String): Int =
+        if (has(key) && !isNull(key)) getInt(key) else {
+            throw BackupFormatException("备份缺少 $key")
+        }
+
+    private fun JSONObject.nullableInt(key: String): Int? =
+        if (!has(key) || isNull(key)) null else getInt(key)
+
+    private fun JSONObject.requiredLong(key: String): Long =
+        if (has(key) && !isNull(key)) getLong(key) else {
+            throw BackupFormatException("备份缺少 $key")
+        }
+
+    private inline fun <reified T : Enum<T>> JSONObject.requiredEnum(key: String): T {
+        val stored = requiredString(key)
+        return enumValues<T>().firstOrNull { it.name == stored }
+            ?: throw BackupFormatException("备份中的 $key 无效")
+    }
+}

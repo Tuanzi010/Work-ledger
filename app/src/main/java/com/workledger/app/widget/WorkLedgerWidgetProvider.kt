@@ -1,0 +1,144 @@
+package com.workledger.app.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.widget.RemoteViews
+import com.workledger.app.MainActivity
+import com.workledger.app.R
+import com.workledger.app.data.AppDatabase
+import com.workledger.app.data.SettingsRepository
+import com.workledger.app.data.WorkProfileEntity
+import com.workledger.app.data.WorkDayEntity
+import com.workledger.app.data.toDomain
+import com.workledger.app.domain.WidgetSnapshot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+class WorkLedgerWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
+        if (appWidgetIds.isEmpty()) return
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+            try {
+                val snapshot = loadSnapshot(context)
+                appWidgetIds.forEach { widgetId ->
+                    appWidgetManager.updateAppWidget(
+                        widgetId,
+                        buildRemoteViews(context, snapshot),
+                    )
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ACTION_REFRESH) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(
+                ComponentName(context, WorkLedgerWidgetProvider::class.java),
+            )
+            if (ids.isNotEmpty()) onUpdate(context, manager, ids)
+        } else {
+            super.onReceive(context, intent)
+        }
+    }
+
+    internal fun buildRemoteViews(
+        context: Context,
+        snapshot: WidgetSnapshot,
+    ): RemoteViews = RemoteViews(context.packageName, R.layout.widget_work_ledger).apply {
+        setTextViewText(R.id.widget_profile, snapshot.profileName)
+        setTextViewText(R.id.widget_today_status, snapshot.todayStatus)
+        setTextViewText(R.id.widget_week_summary, snapshot.weekSummary)
+        setTextViewText(R.id.widget_hint, snapshot.hint)
+        setOnClickPendingIntent(R.id.widget_root, openAppIntent(context))
+        setOnClickPendingIntent(R.id.widget_open, openAppIntent(context))
+        setOnClickPendingIntent(
+            R.id.widget_quick_record,
+            quickRecordIntent(context),
+        )
+    }
+
+    private fun openAppIntent(context: Context): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java)
+        return PendingIntent.getActivity(
+            context,
+            REQUEST_OPEN,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun quickRecordIntent(context: Context): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_QUICK_RECORD, true)
+        return PendingIntent.getActivity(
+            context,
+            REQUEST_QUICK,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    companion object {
+        const val ACTION_REFRESH = "com.workledger.app.action.REFRESH_WIDGET"
+        private const val REQUEST_OPEN = 4500
+        private const val REQUEST_QUICK = 4501
+
+        fun requestUpdate(context: Context) {
+            context.sendBroadcast(
+                Intent(context, WorkLedgerWidgetProvider::class.java)
+                    .setAction(ACTION_REFRESH),
+            )
+        }
+
+        suspend fun loadSnapshot(context: Context): WidgetSnapshot {
+            val settingsRepository = SettingsRepository(context)
+            val settings = settingsRepository.settings.first()
+            val profileId = settingsRepository.activeProfileId.first()
+            val database = AppDatabase.getInstance(context)
+            val profile = database.workProfileDao().findById(profileId)
+                ?.let(WorkProfileEntity::toDomain)
+                ?: WorkProfileEntity(
+                    id = profileId,
+                    name = "我的工作",
+                    colorKey = "BLUE",
+                    sortOrder = 0,
+                    createdAt = 0,
+                    updatedAt = 0,
+                ).toDomain()
+            val today = LocalDate.now()
+            val weekStart = today.minusDays(
+                (today.dayOfWeek.value - 1).toLong(),
+            )
+            val records = database.workDayDao()
+                .getBetweenForProfile(
+                    profileId = profileId,
+                    start = weekStart.toString(),
+                    end = today.toString(),
+                )
+                .map(WorkDayEntity::toDomain)
+            return WidgetSnapshot.build(
+                today = today,
+                records = records,
+                settings = settings,
+                profileName = profile.name,
+                onboardingComplete = settings.onboardingComplete,
+            )
+        }
+    }
+}

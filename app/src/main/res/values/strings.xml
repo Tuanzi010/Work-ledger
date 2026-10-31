@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">记一笔</string>
+    <string name="widget_description">今日工时、本周汇总与快捷记一笔</string>
+    <string name="widget_title">记一笔 · 今日</string>
+    <string name="widget_profile_placeholder">我的工作</string>
+    <string name="widget_empty_today">今天还没有记录</string>
+    <string name="widget_empty_week">本周 0h · 出勤 0 天</string>
+    <string name="widget_hint">点“记一笔”补上今天的工时</string>
+    <string name="widget_quick_record">＋ 记一笔</string>
+    <string name="widget_open">打开 ›</string>
+</resources>

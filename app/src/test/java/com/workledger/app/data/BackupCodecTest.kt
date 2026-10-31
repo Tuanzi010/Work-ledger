@@ -1,0 +1,610 @@
+package com.workledger.app.data
+
+import com.workledger.app.domain.DayStatus
+import com.workledger.app.domain.DefaultShiftTemplates
+import com.workledger.app.domain.CalendarOverride
+import com.workledger.app.domain.CalendarOverrideType
+import com.workledger.app.domain.ChinaHoliday
+import com.workledger.app.domain.DayEditorPresentation
+import com.workledger.app.domain.HolidaySource
+import com.workledger.app.domain.IncomeMode
+import com.workledger.app.domain.IncomeAdjustment
+import com.workledger.app.domain.IncomeAdjustmentType
+import com.workledger.app.domain.LeavePortion
+import com.workledger.app.domain.LeaveType
+import com.workledger.app.domain.LiquidGlassIntensity
+import com.workledger.app.domain.ShiftColorKey
+import com.workledger.app.domain.ShiftTemplate
+import com.workledger.app.domain.ShiftType
+import com.workledger.app.domain.SurfaceOpacity
+import com.workledger.app.domain.TimeEntryMode
+import com.workledger.app.domain.UserSettings
+import com.workledger.app.domain.WorkDay
+import com.workledger.app.domain.WorkProfile
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.DayOfWeek
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class BackupCodecTest {
+    @Test
+    fun roundTrip_preservesMultipleWorkProfilesAndActiveProfile() {
+        val base = sampleBackup()
+        val nightSettings = base.settings.copy(
+            incomeMode = IncomeMode.HOURLY,
+            hourlyRateCents = 5000,
+            monthlySalaryCents = 0,
+            payCycleStartDay = 1,
+            payCycleEndDay = 31,
+            rotationSequence = emptyList(),
+            rotationAnchorDate = null,
+        )
+        val nightProfile = WorkProfile(
+            id = "work-night",
+            name = "夜班兼职",
+            colorKey = ShiftColorKey.ORANGE,
+            sortOrder = 1,
+            createdAt = 50,
+            updatedAt = 60,
+        )
+        val nightTemplate = DefaultShiftTemplates.day.copy(
+            profileId = nightProfile.id,
+        )
+        val backup = base.copy(
+            records = base.records.map { day -> day.copy(profileId = "default") } + WorkDay(
+                profileId = nightProfile.id,
+                date = LocalDate.of(2026, 11, 1),
+                status = DayStatus.WORKING,
+                shift = ShiftType.NIGHT,
+                totalMinutes = 240,
+                regularMinutes = 240,
+                overtimeMinutes = null,
+                createdAt = 500,
+                updatedAt = 500,
+            ),
+            shiftTemplates = base.shiftTemplates.map { it.copy(profileId = "default") } +
+                nightTemplate,
+            profiles = listOf(
+                ProfileBackup(WorkProfile(), base.settings),
+                ProfileBackup(nightProfile, nightSettings),
+            ),
+            activeProfileId = nightProfile.id,
+        )
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertEquals(2, decoded.profiles.size)
+        assertEquals(nightProfile.id, decoded.activeProfileId)
+        assertEquals(nightSettings, decoded.profiles.first { it.profile.id == nightProfile.id }.settings)
+        assertEquals(
+            nightProfile.id,
+            decoded.records.first { it.date == LocalDate.of(2026, 11, 1) }.profileId,
+        )
+        assertTrue(
+            decoded.shiftTemplates.any {
+                it.profileId == nightProfile.id && it.id == "builtin-day"
+            },
+        )
+    }
+
+    @Test
+    fun decode_schemaThreeWithoutProfiles_defaultsToSingleProfile() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+            .put("schemaVersion", 3)
+        json.remove("profiles")
+        json.remove("activeProfileId")
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertEquals(1, decoded.profiles.size)
+        assertEquals("default", decoded.profiles.single().profile.id)
+        assertEquals("default", decoded.activeProfileId)
+        assertTrue(decoded.records.all { it.profileId == "default" })
+    }
+
+    @Test
+    fun roundTrip_preservesRecordsTemplatesAndEverySetting() {
+        val backup = sampleBackup()
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertEquals(backup.appVersion, decoded.appVersion)
+        assertEquals(backup.exportedAt, decoded.exportedAt)
+        assertEquals(backup.records, decoded.records)
+        assertEquals(backup.shiftTemplates, decoded.shiftTemplates)
+        assertEquals(backup.settings, decoded.settings)
+        assertEquals(backup.calendarOverrides, decoded.calendarOverrides)
+        assertEquals(backup.holidayEntries, decoded.holidayEntries)
+        assertEquals(backup.incomeAdjustments, decoded.incomeAdjustments)
+        assertTrue(decoded.records.first().note.isEmpty())
+    }
+
+    @Test
+    fun decode_versionOneWithoutCalendarSections_remainsCompatible() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+            .put("schemaVersion", 1)
+        json.remove("calendarOverrides")
+        json.remove("holidayEntries")
+        json.getJSONObject("settings").remove("dayEditorPresentation")
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertTrue(decoded.calendarOverrides.isEmpty())
+        assertTrue(decoded.holidayEntries.isEmpty())
+        assertEquals(3, decoded.records.size)
+        assertEquals(
+            DayEditorPresentation.HALF,
+            decoded.settings.dayEditorPresentation,
+        )
+    }
+
+    @Test
+    fun decode_schemaTwoWithoutEditorPresentation_defaultsToHalfScreen() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+            .put("schemaVersion", 2)
+        json.getJSONObject("settings").remove("dayEditorPresentation")
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertEquals(
+            DayEditorPresentation.HALF,
+            decoded.settings.dayEditorPresentation,
+        )
+    }
+
+    @Test
+    fun decode_restoresMissingBuiltInTemplates() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        val customOnly = JSONArray().put(
+            JSONObject()
+                .put("id", "custom")
+                .put("name", "项目班")
+                .put("shortLabel", "项")
+                .put("colorKey", ShiftColorKey.TEAL.name)
+                .put("startMinuteOfDay", 600)
+                .put("endMinuteOfDay", 1080)
+                .put("breakMinutes", 60)
+                .put("timeRoundingMinutes", 5)
+                .put("builtIn", false)
+                .put("sortOrder", 2)
+                .put("createdAt", 20)
+                .put("updatedAt", 20),
+        )
+        json.put("shiftTemplates", customOnly)
+        json.getJSONObject("settings").put(
+            "rotationSequence",
+            JSONArray(listOf("SHIFT:custom", "REST")),
+        )
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertTrue(decoded.shiftTemplates.any { it.id == "builtin-day" })
+        assertTrue(decoded.shiftTemplates.any { it.id == "builtin-night" })
+        assertTrue(decoded.shiftTemplates.any { it.id == "custom" })
+    }
+
+    @Test
+    fun decode_rejectsDuplicateDatesAndUnknownRotationTemplate() {
+        val duplicateJson = JSONObject(BackupCodec.encode(sampleBackup()))
+        val records = duplicateJson.getJSONArray("records")
+        records.put(JSONObject(records.getJSONObject(0).toString()))
+
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(duplicateJson.toString())
+        }
+
+        val unknownTemplateJson = JSONObject(BackupCodec.encode(sampleBackup()))
+        unknownTemplateJson.getJSONObject("settings").put(
+            "rotationSequence",
+            JSONArray(listOf("SHIFT:not-in-backup")),
+        )
+
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(unknownTemplateJson.toString())
+        }
+    }
+
+    @Test
+    fun decode_rejectsWrongFormatAndOutOfRangeMoney() {
+        val wrongFormat = JSONObject(BackupCodec.encode(sampleBackup()))
+        wrongFormat.put("format", "something-else")
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(wrongFormat.toString())
+        }
+
+        val invalidMoney = JSONObject(BackupCodec.encode(sampleBackup()))
+        invalidMoney.getJSONObject("settings").put("monthlySalaryCents", -1)
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(invalidMoney.toString())
+        }
+    }
+
+    @Test
+    fun decode_rejectsUnknownEditorPresentation() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        json.getJSONObject("settings").put("dayEditorPresentation", "FLOATING")
+
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(json.toString())
+        }
+    }
+
+    @Test
+    fun schemaFourBackupWithoutNewFields_importsWithSafeDefaults() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+            .put("schemaVersion", 4)
+        json.remove("incomeAdjustments")
+        json.getJSONArray("records").getJSONObject(2).apply {
+            remove("leaveType")
+            remove("leavePortion")
+            remove("leavePaid")
+        }
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertTrue(decoded.incomeAdjustments.isEmpty())
+        val oldLeave = decoded.records.first { it.status == DayStatus.LEAVE }
+        assertEquals(null, oldLeave.leaveType)
+        assertEquals(LeavePortion.FULL, oldLeave.leavePortion)
+        assertFalse(oldLeave.leavePaid)
+    }
+
+    @Test
+    fun decode_rejectsInvalidAdjustmentAmountCycleAndProfile() {
+        fun altered(block: JSONObject.() -> Unit): JSONObject {
+            val json = JSONObject(BackupCodec.encode(sampleBackup()))
+            block(json.getJSONArray("incomeAdjustments").getJSONObject(0))
+            return json
+        }
+
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(
+                altered { put("amountCents", 0) }.toString(),
+            )
+        }
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(
+                altered {
+                    put("cycleStart", "2026-10-31")
+                    put("cycleEnd", "2026-10-01")
+                }.toString(),
+            )
+        }
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(
+                altered { put("profileId", "missing-profile") }.toString(),
+            )
+        }
+    }
+
+    @Test
+    fun roundTrip_preservesReduceMotionPreference() {
+        val backup = sampleBackup().copy(
+            settings = sampleBackup().settings.copy(reduceMotion = true),
+        )
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertTrue(decoded.settings.reduceMotion)
+    }
+
+    @Test
+    fun decode_backupWithoutReduceMotion_defaultsToStandardMotion() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        json.getJSONObject("settings").remove("reduceMotion")
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertFalse(decoded.settings.reduceMotion)
+    }
+
+    @Test
+    fun roundTrip_preservesLiquidGlassPreference() {
+        val backup = sampleBackup().copy(
+            settings = sampleBackup().settings.copy(liquidGlassEnabled = true),
+        )
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertTrue(decoded.settings.liquidGlassEnabled)
+    }
+
+    @Test
+    fun decode_backupWithoutLiquidGlass_defaultsToPureColorSurfaces() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        json.getJSONObject("settings").remove("liquidGlassEnabled")
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertFalse(decoded.settings.liquidGlassEnabled)
+    }
+
+    @Test
+    fun roundTrip_preservesBarBackgroundsGlassIntensityAndMiuix() {
+        val backup = sampleBackup().copy(
+            settings = sampleBackup().settings.copy(
+                liquidGlassEnabled = true,
+                topBarBackgroundOpacityPercent = 61,
+                bottomBarBackgroundOpacityPercent = 77,
+                sheetBackgroundOpacityPercent = 68,
+                liquidGlassIntensityPercent = 43,
+                miuixExperimentalEnabled = true,
+            ),
+        )
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertTrue(decoded.settings.liquidGlassEnabled)
+        assertEquals(61, decoded.settings.topBarBackgroundOpacityPercent)
+        assertEquals(77, decoded.settings.bottomBarBackgroundOpacityPercent)
+        assertEquals(68, decoded.settings.sheetBackgroundOpacityPercent)
+        assertEquals(43, decoded.settings.liquidGlassIntensityPercent)
+        assertTrue(decoded.settings.miuixExperimentalEnabled)
+    }
+
+    @Test
+    fun decode_backupWithoutNewAppearanceFields_usesSafeDefaults() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        json.getJSONObject("settings").apply {
+            remove("topBarBackgroundOpacityPercent")
+            remove("bottomBarBackgroundOpacityPercent")
+            remove("sheetBackgroundOpacityPercent")
+            remove("liquidGlassIntensityPercent")
+            remove("liquidGlassTopOpacityPercent")
+            remove("liquidGlassBottomOpacityPercent")
+            remove("miuixExperimentalEnabled")
+        }
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertEquals(
+            SurfaceOpacity.DEFAULT_TOP_PERCENT,
+            decoded.settings.topBarBackgroundOpacityPercent,
+        )
+        assertEquals(
+            SurfaceOpacity.DEFAULT_BOTTOM_PERCENT,
+            decoded.settings.bottomBarBackgroundOpacityPercent,
+        )
+        assertEquals(
+            SurfaceOpacity.DEFAULT_SHEET_PERCENT,
+            decoded.settings.sheetBackgroundOpacityPercent,
+        )
+        assertEquals(
+            LiquidGlassIntensity.DEFAULT_PERCENT,
+            decoded.settings.liquidGlassIntensityPercent,
+        )
+        assertFalse(decoded.settings.miuixExperimentalEnabled)
+    }
+
+    @Test
+    fun decode_legacyGlassOpacityBackupMigratesToBarBackgrounds() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        json.getJSONObject("settings").apply {
+            remove("topBarBackgroundOpacityPercent")
+            remove("bottomBarBackgroundOpacityPercent")
+            remove("liquidGlassIntensityPercent")
+            put("liquidGlassTopOpacityPercent", 56)
+            put("liquidGlassBottomOpacityPercent", 73)
+        }
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertEquals(56, decoded.settings.topBarBackgroundOpacityPercent)
+        assertEquals(73, decoded.settings.bottomBarBackgroundOpacityPercent)
+        assertEquals(
+            LiquidGlassIntensity.DEFAULT_PERCENT,
+            decoded.settings.liquidGlassIntensityPercent,
+        )
+    }
+
+    @Test
+    fun roundTripPreservesSchemaAndSettingsOnlyScope() {
+        val base = sampleBackup()
+        val backup = base.copy(
+            records = emptyList(),
+            shiftTemplates = emptyList(),
+            calendarOverrides = emptyList(),
+            holidayEntries = emptyList(),
+            profiles = emptyList(),
+            incomeAdjustments = emptyList(),
+            settings = base.settings.copy(
+                rotationSequence = emptyList(),
+                rotationAnchorDate = null,
+            ),
+            backupScope = BackupScope.SETTINGS_ONLY,
+        )
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertEquals(6, decoded.schemaVersion)
+        assertEquals(BackupScope.SETTINGS_ONLY, decoded.backupScope)
+        assertTrue(decoded.records.isEmpty())
+    }
+
+    @Test
+    fun olderBackupWithoutScopeDefaultsToFullAndRejectsUnknownScope() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        json.remove("backupScope")
+
+        assertEquals(
+            BackupScope.FULL,
+            BackupCodec.decode(json.toString()).backupScope,
+        )
+
+        json.put("backupScope", "UNKNOWN")
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(json.toString())
+        }
+    }
+
+    private fun sampleBackup(): WorkLedgerBackup {
+        val custom = ShiftTemplate(
+            id = "custom",
+            name = "项目班",
+            shortLabel = "项",
+            colorKey = ShiftColorKey.TEAL,
+            startMinuteOfDay = 10 * 60,
+            endMinuteOfDay = 18 * 60,
+            breakMinutes = 60,
+            timeRoundingMinutes = 5,
+            sortOrder = 2,
+            createdAt = 20,
+            updatedAt = 20,
+        )
+        return WorkLedgerBackup(
+            appVersion = "1.0.0",
+            exportedAt = "2026-10-29T09:30:00Z",
+            records = listOf(
+                WorkDay(
+                    date = LocalDate.of(2026, 10, 29),
+                    status = DayStatus.WORKING,
+                    shift = ShiftType.DAY,
+                    totalMinutes = 540,
+                    regularMinutes = 480,
+                    overtimeMinutes = 60,
+                    shiftTemplateId = "custom",
+                    shiftTemplateName = "项目班",
+                    shiftShortLabel = "项",
+                    shiftColorKey = ShiftColorKey.TEAL,
+                    createdAt = 100,
+                    updatedAt = 200,
+                ),
+                WorkDay(
+                    date = LocalDate.of(2026, 10, 30),
+                    status = DayStatus.REST,
+                    shift = ShiftType.DAY,
+                    totalMinutes = 0,
+                    regularMinutes = null,
+                    overtimeMinutes = null,
+                    createdAt = 100,
+                    updatedAt = 100,
+                ),
+                WorkDay(
+                    date = LocalDate.of(2026, 10, 31),
+                    status = DayStatus.LEAVE,
+                    shift = ShiftType.DAY,
+                    totalMinutes = 0,
+                    regularMinutes = null,
+                    overtimeMinutes = null,
+                    leaveType = LeaveType.ANNUAL,
+                    leavePortion = LeavePortion.MORNING,
+                    leavePaid = true,
+                    note = "上午年假",
+                    createdAt = 110,
+                    updatedAt = 120,
+                ),
+            ),
+            shiftTemplates = DefaultShiftTemplates.all + custom,
+            settings = UserSettings(
+                onboardingComplete = true,
+                standardMinutes = 480,
+                workdays = setOf(
+                    DayOfWeek.MONDAY,
+                    DayOfWeek.TUESDAY,
+                    DayOfWeek.WEDNESDAY,
+                    DayOfWeek.THURSDAY,
+                    DayOfWeek.FRIDAY,
+                ),
+                defaultShift = ShiftType.NIGHT,
+                incomeMode = IncomeMode.MONTHLY,
+                hourlyRateCents = 3500,
+                monthlySalaryCents = 800_000,
+                workdayOvertimeMultiplierBp = 150,
+                offdayOvertimeMultiplierBp = 200,
+                fixedAllowanceCents = 30_000,
+                attendanceBonusCents = 20_000,
+                mealAllowanceCents = 1_500,
+                transportAllowanceCents = 1_000,
+                deductionCents = 5_000,
+                monthlyIncomeTargetCents = 900_000,
+                monthlyTargetMinutes = 160 * 60,
+                payCycleStartDay = 26,
+                payCycleEndDay = 25,
+                defaultTimeEntryMode = TimeEntryMode.CLOCK,
+                timeRoundingMinutes = 15,
+                dayEditorPresentation = DayEditorPresentation.FULL,
+                endOfDayReminderEnabled = true,
+                endOfDayReminderMinuteOfDay = 17 * 60 + 30,
+                reminderWorkdaysOnly = false,
+                monthEndReminderEnabled = true,
+                backupReminderEnabled = true,
+                backupReminderIntervalDays = 14,
+                backupReminderAnchorEpochDay =
+                    LocalDate.of(2026, 10, 30).toEpochDay(),
+                rotationSequence = listOf("SHIFT:custom", "REST"),
+                rotationAnchorDate = LocalDate.of(2026, 10, 1),
+            ),
+            calendarOverrides = listOf(
+                CalendarOverride(
+                    date = LocalDate.of(2026, 10, 31),
+                    type = CalendarOverrideType.COMPANY_HOLIDAY,
+                    label = "公司周年庆",
+                    note = "全员放假",
+                    createdAt = 300,
+                    updatedAt = 400,
+                ),
+            ),
+            holidayEntries = listOf(
+                ChinaHoliday(
+                    name = "春节",
+                    start = LocalDate.of(2027, 2, 5),
+                    end = LocalDate.of(2027, 2, 11),
+                    makeupWorkdays = setOf(
+                        LocalDate.of(2027, 2, 13),
+                        LocalDate.of(2027, 2, 14),
+                    ),
+                    isConfirmed = true,
+                    source = HolidaySource.IMPORTED,
+                ),
+            ),
+            incomeAdjustments = listOf(
+                IncomeAdjustment(
+                    id = 7,
+                    cycleStart = LocalDate.of(2026, 10, 26),
+                    cycleEnd = LocalDate.of(2026, 11, 25),
+                    type = IncomeAdjustmentType.BONUS,
+                    amountCents = 50_000,
+                    note = "季度奖金",
+                    createdAt = 600,
+                    updatedAt = 700,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun decode_schemaFiveWithoutReminderFields_defaultsToOff() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+            .put("schemaVersion", 5)
+        val settings = json.getJSONObject("settings")
+        listOf(
+            "endOfDayReminderEnabled",
+            "endOfDayReminderMinuteOfDay",
+            "reminderWorkdaysOnly",
+            "monthEndReminderEnabled",
+            "backupReminderEnabled",
+            "backupReminderIntervalDays",
+            "backupReminderAnchorEpochDay",
+        ).forEach(settings::remove)
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertEquals(false, decoded.settings.endOfDayReminderEnabled)
+        assertEquals(18 * 60, decoded.settings.endOfDayReminderMinuteOfDay)
+        assertEquals(true, decoded.settings.reminderWorkdaysOnly)
+        assertEquals(false, decoded.settings.monthEndReminderEnabled)
+        assertEquals(false, decoded.settings.backupReminderEnabled)
+        assertEquals(30, decoded.settings.backupReminderIntervalDays)
+        assertEquals(null, decoded.settings.backupReminderAnchorEpochDay)
+    }
+}
