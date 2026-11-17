@@ -1,4 +1,4 @@
-# 记一笔 Android v1.2.1
+# 记一笔 Android v1.2.2
 
 一个下班后按天记录工时的 Android 应用。不做秒表、不要求打卡，既可以三步记下“今天做了几个小时”，也可以填写上下班时间、休息时长，让应用自动算工时，并按时薪、月薪或周薪估算应发收入。
 
@@ -1213,3 +1213,17 @@ CSV 只备份工时记录和每笔记录的班次快照，不包含模板定义�
 - Room 保持 v7，CSV 保持 17 列，DataStore 不新增键，三页导航、无账号和无 `INTERNET` 不变。
 - 质量门为 620 tests / 115 suites，0 failures，0 errors，0 skipped；Lint 无问题，Debug 与 Release 构建成功。
 - Release APK 为 1.2.1 / 64，SHA-256 `141a1fd56e946744547cdeab5ae6ef831a379891a5db847bb0bbae8dd8012d03`，证书 SHA-256 `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`。
+
+## v1.2.2 日薪模式（2026-11-17）
+
+- 收入模式新增日薪，首次引导与收入设置均为 4 选 1，时薪、日薪、月薪、周薪四套配置分开保存，切换不清空其它配置。
+- 日薪为税前日薪，上满一天即一天日薪，不随当月计划工作日数量变化；折算时薪 = 日薪 × 60 ÷ 标准工时分钟。
+- 日薪沿用现有月周期（起始日 / 结束日 / 常用起始日），跨月与短月行为与月薪一致。
+- 加班、休息日出勤、法定节假日倍率、固定加班时薪与带薪请假全部按日薪口径计算，固定加班时薪仍优先于倍率。
+- 统计、报表、结算、预测、目标、待处理、提醒、桌面小组件与自定义津贴接入日薪模式；未记录日期不补发工资。
+- 备份 schema 保持 10，新增可选 `dailySalaryCents`；DataStore 新增 `daily_salary_cents`，缺失时默认 0。
+- 结算来源哈希只在日薪生效时纳入日薪，未启用日薪的安装升级后历史结算不会被误标过期。
+- 修复收入设置副标题、我的页收入摘要、备份恢复预览与结算来源指纹四处日薪遗漏。
+- 新增 `DailyPayTest` 16 条、`DailyPayResponsiveTest` 3 条、`DailyPayScreenshotTest` 3 条及设置/备份/结算/UI 补充用例。
+- 质量门为 649 tests / 118 suites，0 failures，0 errors，0 skipped；Lint 无问题，Debug 与 Release 构建成功。
+- Release APK 为 1.2.2 / 65，SHA-256 `b163ee331cec5ff633a2e6faeb2c45ab6d074677c96853e732bff68558d0ae2a`，证书 SHA-256 `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`。

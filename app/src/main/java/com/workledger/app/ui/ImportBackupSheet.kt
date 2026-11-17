@@ -61,6 +61,9 @@ fun ImportBackupSheet(
         IncomeMode.HOURLY ->
             "时薪 ¥${WorkLedgerMath.formatHourlyRate(settings.hourlyRateCents)}"
 
+        IncomeMode.DAILY ->
+            "日薪 ${WorkLedgerMath.formatMoney(settings.dailySalaryCents.toLong())}"
+
         IncomeMode.MONTHLY ->
             "月薪 ${WorkLedgerMath.formatMoney(settings.monthlySalaryCents.toLong())}"
 

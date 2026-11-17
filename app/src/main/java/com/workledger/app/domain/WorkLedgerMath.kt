@@ -345,12 +345,34 @@ object WorkLedgerMath {
         plannedDays: Int,
     ): Int = when (settings.incomeMode) {
         IncomeMode.HOURLY -> settings.hourlyRateCents.coerceAtLeast(0)
+        IncomeMode.DAILY -> dailyDerivedHourlyRateCents(
+            settings = settings,
+        )
         IncomeMode.MONTHLY -> monthlyDerivedHourlyRateCents(settings, plannedDays)
         IncomeMode.WEEKLY -> weeklyDerivedHourlyRateCents(
             config = settings.weeklyPayConfig(),
             plannedDays = plannedDays,
             standardMinutes = settings.standardMinutes,
         )
+    }
+
+    /**
+     * 日薪折算时薪：日薪 × 60 / 标准工时分钟。
+     *
+     * 日薪不随周期计划工作日数量变化，上满一天即为一天日薪。
+     */
+    fun dailyDerivedHourlyRateCents(settings: UserSettings): Int {
+        if (settings.standardMinutes <= 0) return 0
+        return BigDecimal.valueOf(settings.dailySalaryCents.coerceAtLeast(0).toLong())
+            .multiply(BigDecimal(MINUTES_PER_HOUR))
+            .divide(
+                BigDecimal.valueOf(settings.standardMinutes.toLong()),
+                0,
+                RoundingMode.HALF_UP,
+            )
+            .toLong()
+            .coerceIn(0L, Int.MAX_VALUE.toLong())
+            .toInt()
     }
 
     private fun monthlyDerivedHourlyRateCents(
@@ -383,6 +405,7 @@ object WorkLedgerMath {
         settings: UserSettings,
         plannedDays: Int,
     ): Long = when (settings.incomeMode) {
+        IncomeMode.DAILY -> settings.dailySalaryCents.coerceAtLeast(0).toLong()
         IncomeMode.MONTHLY -> monthlyDailyRateCents(settings, plannedDays)
         IncomeMode.WEEKLY -> weeklyDailyRateCents(
             settings.weeklyPayConfig(),

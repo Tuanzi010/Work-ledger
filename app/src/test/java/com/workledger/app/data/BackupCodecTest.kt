@@ -1199,4 +1199,29 @@ class BackupCodecTest {
 
         assertEquals(listOf(keep), decoded.settings.customIncomeRules)
     }
+
+    @Test
+    fun dailySalaryRoundTripsAndStaysOptionalForSchemaNine() {
+        val backup = sampleBackup().let { base ->
+            base.copy(
+                settings = base.settings.copy(
+                    incomeMode = IncomeMode.DAILY,
+                    dailySalaryCents = 30_000,
+                    payCycleStartDay = 26,
+                    payCycleEndDay = 25,
+                ),
+            )
+        }
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+        assertEquals(IncomeMode.DAILY, decoded.settings.incomeMode)
+        assertEquals(30_000, decoded.settings.dailySalaryCents)
+        assertEquals(26, decoded.settings.payCycleStartDay)
+
+        val legacy = JSONObject(BackupCodec.encode(backup)).put("schemaVersion", 9)
+        legacy.getJSONObject("settings").remove("dailySalaryCents")
+        val restored = BackupCodec.decode(legacy.toString())
+        assertEquals(0, restored.settings.dailySalaryCents)
+        assertEquals(IncomeMode.DAILY, restored.settings.incomeMode)
+    }
 }

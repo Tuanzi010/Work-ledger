@@ -468,6 +468,7 @@ object BackupCodec {
         .put("defaultShift", settings.defaultShift.name)
         .put("incomeMode", settings.incomeMode.name)
         .put("hourlyRateCents", settings.hourlyRateCents)
+        .put("dailySalaryCents", settings.dailySalaryCents)
         .put("monthlySalaryCents", settings.monthlySalaryCents)
         .put("weeklySalaryCents", settings.weeklySalaryCents)
         .put("weekStartsOn", settings.weekStartsOn.value)
@@ -658,6 +659,7 @@ object BackupCodec {
             defaultShift = json.requiredEnum("defaultShift"),
             incomeMode = json.requiredEnum("incomeMode"),
             hourlyRateCents = json.requiredInt("hourlyRateCents"),
+            dailySalaryCents = json.optInt("dailySalaryCents", 0),
             monthlySalaryCents = json.requiredInt("monthlySalaryCents"),
             weeklySalaryCents = json.optInt("weeklySalaryCents", 0),
             weekStartsOn = json.optInt("weekStartsOn", DayOfWeek.MONDAY.value)

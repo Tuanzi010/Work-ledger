@@ -80,6 +80,7 @@ fun SetupScreen(
         Int,
         Int,
         Int,
+        Int,
         DayOfWeek,
         Boolean,
     ) -> Unit,
@@ -94,6 +95,7 @@ fun SetupScreen(
     }
     var incomeModeName by rememberSaveable { mutableStateOf(IncomeMode.HOURLY.name) }
     var hourlyRateText by rememberSaveable { mutableStateOf("") }
+    var dailySalaryText by rememberSaveable { mutableStateOf("") }
     var monthlySalaryText by rememberSaveable { mutableStateOf("") }
     var weeklySalaryText by rememberSaveable { mutableStateOf("") }
     var weekStartsOnName by rememberSaveable {
@@ -122,6 +124,10 @@ fun SetupScreen(
         monthlySalaryText,
         WorkLedgerMath.MAX_MONEY_CENTS,
     )
+    val parsedDailySalaryCents = WorkLedgerMath.parseMoneyToCents(
+        dailySalaryText,
+        WorkLedgerMath.MAX_MONEY_CENTS,
+    )
     val parsedWeeklySalaryCents = WorkLedgerMath.parseMoneyToCents(
         weeklySalaryText,
         WorkLedgerMath.MAX_MONEY_CENTS,
@@ -129,6 +135,8 @@ fun SetupScreen(
     val incomeAmountValid = when (selectedIncomeMode) {
         IncomeMode.HOURLY ->
             hourlyRateText.isBlank() || parsedHourlyRateCents != null
+        IncomeMode.DAILY ->
+            dailySalaryText.isBlank() || parsedDailySalaryCents != null
         IncomeMode.MONTHLY ->
             monthlySalaryText.isBlank() || parsedMonthlySalaryCents != null
         IncomeMode.WEEKLY ->
@@ -228,11 +236,14 @@ fun SetupScreen(
                     else -> ThirdSetupStep(
                         selectedIncomeMode = selectedIncomeMode,
                         hourlyRateText = hourlyRateText,
+                        dailySalaryText = dailySalaryText,
                         monthlySalaryText = monthlySalaryText,
                         weeklySalaryText = weeklySalaryText,
                         weekStartsOn = selectedWeekStartsOn,
                         hourlyRateValid =
                             hourlyRateText.isBlank() || parsedHourlyRateCents != null,
+                        dailySalaryValid =
+                            dailySalaryText.isBlank() || parsedDailySalaryCents != null,
                         monthlySalaryValid =
                             monthlySalaryText.isBlank() || parsedMonthlySalaryCents != null,
                         weeklySalaryValid =
@@ -240,6 +251,7 @@ fun SetupScreen(
                         amountValid = incomeAmountValid,
                         onIncomeModeChange = { incomeModeName = it.name },
                         onHourlyRateChange = { hourlyRateText = it.take(9) },
+                        onDailySalaryChange = { dailySalaryText = it.take(12) },
                         onMonthlySalaryChange = { monthlySalaryText = it.take(12) },
                         onWeeklySalaryChange = { weeklySalaryText = it.take(12) },
                         onWeekStartsOnChange = { weekStartsOnName = it.name },
@@ -251,6 +263,7 @@ fun SetupScreen(
                                 selectedShift,
                                 selectedPresentation,
                                 selectedIncomeMode,
+                                0,
                                 0,
                                 0,
                                 0,
@@ -266,6 +279,7 @@ fun SetupScreen(
                                 selectedPresentation,
                                 selectedIncomeMode,
                                 parsedHourlyRateCents ?: 0,
+                                parsedDailySalaryCents ?: 0,
                                 parsedMonthlySalaryCents ?: 0,
                                 parsedWeeklySalaryCents ?: 0,
                                 selectedWeekStartsOn,
@@ -577,15 +591,18 @@ private fun SecondSetupStep(
 private fun ThirdSetupStep(
     selectedIncomeMode: IncomeMode,
     hourlyRateText: String,
+    dailySalaryText: String,
     monthlySalaryText: String,
     weeklySalaryText: String,
     weekStartsOn: DayOfWeek,
     hourlyRateValid: Boolean,
+    dailySalaryValid: Boolean,
     monthlySalaryValid: Boolean,
     weeklySalaryValid: Boolean,
     amountValid: Boolean,
     onIncomeModeChange: (IncomeMode) -> Unit,
     onHourlyRateChange: (String) -> Unit,
+    onDailySalaryChange: (String) -> Unit,
     onMonthlySalaryChange: (String) -> Unit,
     onWeeklySalaryChange: (String) -> Unit,
     onWeekStartsOnChange: (DayOfWeek) -> Unit,
@@ -603,7 +620,7 @@ private fun ThirdSetupStep(
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "可设时薪、月薪或周薪，也可以稍后补充",
+            text = "可设时薪、日薪、月薪或周薪，也可以稍后补充",
             style = MaterialTheme.typography.bodyLarge,
             color = IosSecondaryLabel,
         )
@@ -623,6 +640,7 @@ private fun ThirdSetupStep(
                 Text(
                     text = when (selectedIncomeMode) {
                         IncomeMode.HOURLY -> "按时薪估算每笔工时收入"
+                        IncomeMode.DAILY -> "按每天固定日薪估算，不随月天数变化"
                         IncomeMode.MONTHLY -> "按月薪折算计划工作日收入"
                         IncomeMode.WEEKLY -> "按每 7 天结算，周薪独立保存"
                     },
@@ -649,6 +667,28 @@ private fun ThirdSetupStep(
                             "留空表示暂不开启收入估算"
                         },
                         isError = !hourlyRateValid,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done,
+                        ),
+                    )
+
+                    IncomeMode.DAILY -> LedgerTextField(
+                        value = dailySalaryText,
+                        onValueChange = onDailySalaryChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_daily_salary"),
+                        label = "税前日薪",
+                        placeholder = "300",
+                        prefixText = "¥",
+                        suffixText = "/ 天",
+                        supportingText = if (!dailySalaryValid) {
+                            "请输入有效金额"
+                        } else {
+                            "上满一天即为一天日薪"
+                        },
+                        isError = !dailySalaryValid,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Decimal,
                             imeAction = ImeAction.Done,

@@ -586,6 +586,61 @@ class CyclePlanningEngineTest {
         )
     }
 
+    @Test
+    fun dailyCloseoutFreezesIncomeModeAndIgnoresInactiveDailySalary() {
+        val monthlySettings = settings.copy(
+            incomeMode = IncomeMode.MONTHLY,
+            monthlySalaryCents = 500_000,
+            dailySalaryCents = 30_000,
+        )
+        val monthlyCycle = PayCycle.forMonth(YearMonth.of(2026, 10), 1, 31)
+        val monthlyContext = context(
+            records = listOf(workDay(LocalDate.of(2026, 10, 30))),
+            today = LocalDate.of(2026, 11, 2),
+            settings = monthlySettings,
+            cycle = monthlyCycle,
+        )
+        val monthlyCloseout = CycleCloseoutEngine.close(
+            context = monthlyContext,
+            actual = null,
+            closedAtEpochMillis = 300L,
+        )
+        assertFalse(
+            CycleCloseoutEngine.isStale(
+                monthlyCloseout,
+                monthlyContext.copy(
+                    settings = monthlySettings.copy(dailySalaryCents = 99_000),
+                ),
+            ),
+        )
+
+        val dailySettings = settings.copy(
+            incomeMode = IncomeMode.DAILY,
+            dailySalaryCents = 30_000,
+        )
+        val dailyContext = context(
+            records = listOf(workDay(LocalDate.of(2026, 10, 30))),
+            today = LocalDate.of(2026, 11, 2),
+            settings = dailySettings,
+            cycle = monthlyCycle,
+        )
+        val dailyCloseout = CycleCloseoutEngine.close(
+            context = dailyContext,
+            actual = null,
+            closedAtEpochMillis = 400L,
+        )
+
+        assertEquals(IncomeMode.DAILY, dailyCloseout.incomeMode)
+        assertFalse(CycleCloseoutEngine.isStale(dailyCloseout, dailyContext))
+        assertTrue(
+            CycleCloseoutEngine.isStale(
+                dailyCloseout,
+                dailyContext.copy(
+                    settings = dailySettings.copy(dailySalaryCents = 33_000),
+                ),
+            ),
+        )
+    }
     private fun context(
         records: List<WorkDay>,
         today: LocalDate,

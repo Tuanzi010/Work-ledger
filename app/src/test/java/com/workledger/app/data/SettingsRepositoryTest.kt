@@ -31,6 +31,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1174,6 +1175,78 @@ class SettingsRepositoryTest {
             assertEquals(0, settings.weeklySalaryCents)
             assertEquals(DayOfWeek.MONDAY, settings.weekStartsOn)
             assertEquals(IncomeMode.HOURLY, settings.incomeMode)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun dailyPaySettingsPersistAlongsideOtherModesAndSurviveRecreate() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-daily-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            SettingsRepository(store).saveIncomeSettings(
+                mode = IncomeMode.DAILY,
+                hourlyRateCents = 3_000,
+                dailySalaryCents = 30_000,
+                monthlySalaryCents = 500_000,
+                weeklySalaryCents = 200_000,
+                weekStartsOn = DayOfWeek.SUNDAY,
+                workdayOvertimeMultiplierBp = 150,
+                offdayOvertimeMultiplierBp = 200,
+                fixedAllowanceCents = 0,
+                attendanceBonusCents = 0,
+                mealAllowanceCents = 0,
+                transportAllowanceCents = 0,
+                deductionCents = 0,
+                monthlyIncomeTargetCents = 0,
+                monthlyTargetMinutes = 0,
+                payCycleStartDay = 26,
+                payCycleEndDay = 25,
+            )
+
+            val recreated = SettingsRepository(store)
+            val saved = recreated.settings.first()
+            assertEquals(IncomeMode.DAILY, saved.incomeMode)
+            assertEquals(30_000, saved.dailySalaryCents)
+            assertEquals(3_000, saved.hourlyRateCents)
+            assertEquals(500_000, saved.monthlySalaryCents)
+            assertEquals(200_000, saved.weeklySalaryCents)
+            assertEquals(26, saved.payCycleStartDay)
+            assertEquals(25, saved.payCycleEndDay)
+            assertTrue(saved.hasIncomeConfigured)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun dailySalaryDefaultsToZeroWhenKeyIsMissing() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-daily-default-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val settings = SettingsRepository(store).settings.first()
+
+            assertEquals(0, settings.dailySalaryCents)
+            assertFalse(settings.copy(dailySalaryCents = 0).hasIncomeConfigured)
         } finally {
             scope.cancel()
             file.delete()

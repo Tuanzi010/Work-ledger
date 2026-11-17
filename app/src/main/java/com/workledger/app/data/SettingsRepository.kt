@@ -71,6 +71,7 @@ class SettingsRepository(
         defaultShift: ShiftType,
         incomeMode: IncomeMode = IncomeMode.HOURLY,
         hourlyRateCents: Int = 0,
+        dailySalaryCents: Int = 0,
         monthlySalaryCents: Int = 0,
         weeklySalaryCents: Int = 0,
         weekStartsOn: DayOfWeek = DayOfWeek.MONDAY,
@@ -90,6 +91,8 @@ class SettingsRepository(
                 incomeMode = incomeMode,
                 hourlyRateCents = hourlyRateCents
                     .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+                dailySalaryCents = dailySalaryCents
+                    .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
                 monthlySalaryCents = monthlySalaryCents
                     .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
                 weeklySalaryCents = weeklySalaryCents
@@ -125,6 +128,7 @@ class SettingsRepository(
     suspend fun saveIncomeSettings(
         mode: IncomeMode,
         hourlyRateCents: Int,
+        dailySalaryCents: Int = 0,
         monthlySalaryCents: Int,
         weeklySalaryCents: Int = 0,
         weekStartsOn: DayOfWeek = DayOfWeek.MONDAY,
@@ -150,6 +154,8 @@ class SettingsRepository(
                 incomeMode = mode,
                 hourlyRateCents = hourlyRateCents
                     .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+                dailySalaryCents = dailySalaryCents
+                    .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
                 monthlySalaryCents = monthlySalaryCents
                     .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
                 weeklySalaryCents = weeklySalaryCents
@@ -571,6 +577,8 @@ class SettingsRepository(
                 ?: defaults.incomeMode,
             hourlyRateCents = (preferences[Keys.HOURLY_RATE_CENTS] ?: 0)
                 .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+            dailySalaryCents = (preferences[Keys.DAILY_SALARY_CENTS] ?: 0)
+                .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
             monthlySalaryCents = (preferences[Keys.MONTHLY_SALARY_CENTS] ?: 0)
                 .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
             weeklySalaryCents = (preferences[Keys.WEEKLY_SALARY_CENTS] ?: 0)
@@ -762,6 +770,8 @@ class SettingsRepository(
         preferences[Keys.INCOME_MODE] = settings.incomeMode.name
         preferences[Keys.HOURLY_RATE_CENTS] = settings.hourlyRateCents
             .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS)
+        preferences[Keys.DAILY_SALARY_CENTS] = settings.dailySalaryCents
+            .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS)
         preferences[Keys.MONTHLY_SALARY_CENTS] = settings.monthlySalaryCents
             .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS)
         preferences[Keys.WEEKLY_SALARY_CENTS] = settings.weeklySalaryCents
@@ -1007,6 +1017,7 @@ class SettingsRepository(
         val HOURLY_RATE_CENTS = intPreferencesKey("hourly_rate_cents")
         val MONTHLY_SALARY_CENTS = intPreferencesKey("monthly_salary_cents")
         val WEEKLY_SALARY_CENTS = intPreferencesKey("weekly_salary_cents")
+        val DAILY_SALARY_CENTS = intPreferencesKey("daily_salary_cents")
         val WEEK_STARTS_ON = intPreferencesKey("week_starts_on")
         val WORKDAY_OVERTIME_MULTIPLIER_BP =
             intPreferencesKey("workday_overtime_multiplier_bp")

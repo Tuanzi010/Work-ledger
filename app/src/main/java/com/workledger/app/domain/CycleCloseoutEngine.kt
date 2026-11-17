@@ -308,7 +308,17 @@ object CycleCloseoutEngine {
         } else {
             emptyList()
         }
-        return sha256((base + holidaySignature + weeklySignature).joinToString("|"))
+        // Same rule for daily pay: only active daily payroll contributes, so
+        // untouched hourly/monthly/weekly closeouts keep their old fingerprint.
+        val dailySignature = if (settings.incomeMode == IncomeMode.DAILY) {
+            listOf("dailySalary=${settings.dailySalaryCents}")
+        } else {
+            emptyList()
+        }
+        return sha256(
+            (base + holidaySignature + weeklySignature + dailySignature)
+                .joinToString("|"),
+        )
     }
 
     /** Calendar overrides participate in the closeout fingerprint so a changed plan is not deduplicated. */

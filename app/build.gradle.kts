@@ -66,8 +66,8 @@ android {
         applicationId = "com.workledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 64
-        versionName = "1.2.1"
+        versionCode = 65
+        versionName = "1.2.2"
         buildConfigField("String", "BUILD_TIMESTAMP_UTC", "\"$buildTimestampUtc\"")
         buildConfigField("String", "BUILD_COMMIT_SHORT", "\"$buildCommitShort\"")
 

@@ -258,12 +258,17 @@ fun ProfileScreen(
                 subtitle = when {
                     !settings.hasIncomeConfigured -> when (settings.incomeMode) {
                         IncomeMode.HOURLY -> "未设置时薪，收入估算关闭"
+                        IncomeMode.DAILY -> "未设置日薪，收入估算关闭"
                         IncomeMode.MONTHLY -> "未设置月薪，收入估算关闭"
                         IncomeMode.WEEKLY -> "未设置周薪，收入估算关闭"
                     }
 
                     settings.incomeMode == IncomeMode.HOURLY ->
                         "时薪 ¥${WorkLedgerMath.formatHourlyRate(settings.hourlyRateCents)}" +
+                            " · ${settings.payCycleStartDay}–${settings.payCycleEndDay}日"
+
+                    settings.incomeMode == IncomeMode.DAILY ->
+                        "日薪 ${WorkLedgerMath.formatMoney(settings.dailySalaryCents.toLong())}" +
                             " · ${settings.payCycleStartDay}–${settings.payCycleEndDay}日"
 
                     settings.incomeMode == IncomeMode.WEEKLY ->
@@ -433,6 +438,14 @@ fun IncomeSettingsScreen(
                 .orEmpty(),
         )
     }
+    var dailySalaryText by remember(settings.dailySalaryCents) {
+        mutableStateOf(
+            settings.dailySalaryCents
+                .takeIf { it > 0 }
+                ?.let { WorkLedgerMath.formatMoney(it.toLong()).removePrefix("¥") }
+                .orEmpty(),
+        )
+    }
     var monthlySalaryText by remember(settings.monthlySalaryCents) {
         mutableStateOf(
             settings.monthlySalaryCents
@@ -541,6 +554,10 @@ fun IncomeSettingsScreen(
         monthlySalaryText,
         WorkLedgerMath.MAX_MONEY_CENTS,
     )
+    val parsedDailySalaryCents = parseOptionalMoney(
+        dailySalaryText,
+        WorkLedgerMath.MAX_MONEY_CENTS,
+    )
     val parsedWeeklySalaryCents = parseOptionalMoney(
         weeklySalaryText,
         WorkLedgerMath.MAX_MONEY_CENTS,
@@ -621,6 +638,7 @@ fun IncomeSettingsScreen(
         standardMinutes = settings.standardMinutes,
     )
     val valid = parsedHourlyRateCents != null &&
+        parsedDailySalaryCents != null &&
         parsedMonthlySalaryCents != null &&
         parsedWeeklySalaryCents != null &&
         parsedFixedAllowanceCents != null &&
@@ -643,6 +661,7 @@ fun IncomeSettingsScreen(
     val updatedSettings = settings.copy(
         incomeMode = mode,
         hourlyRateCents = parsedHourlyRateCents ?: settings.hourlyRateCents,
+        dailySalaryCents = parsedDailySalaryCents ?: settings.dailySalaryCents,
         monthlySalaryCents = parsedMonthlySalaryCents ?: settings.monthlySalaryCents,
         weeklySalaryCents = parsedWeeklySalaryCents ?: settings.weeklySalaryCents,
         weekStartsOn = weekStartsOn,
@@ -676,7 +695,7 @@ fun IncomeSettingsScreen(
     MiuixExperimentRoot(enabled = settings.miuixExperimentalEnabled) {
         SettingsSubpage(
             title = "收入设置",
-            subtitle = "时薪、月薪与周薪分开保存",
+            subtitle = "时薪、日薪、月薪与周薪分开保存",
             testTag = "income_settings_screen",
             saveEnabled = valid,
             saveTag = "save_income_settings",
@@ -696,9 +715,10 @@ fun IncomeSettingsScreen(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = when (mode) {
-                        IncomeMode.HOURLY -> "按时薪和加班规则估算，月薪与周薪配置保留"
-                        IncomeMode.MONTHLY -> "按月薪折算，时薪与周薪配置保留"
-                        IncomeMode.WEEKLY -> "每 7 天结算一次，时薪与月薪配置保留"
+                        IncomeMode.HOURLY -> "按时薪和加班规则估算，其它收入配置保留"
+                        IncomeMode.DAILY -> "按天固定日薪，不随当月计划工作日变化"
+                        IncomeMode.MONTHLY -> "按月薪折算，其它收入配置保留"
+                        IncomeMode.WEEKLY -> "每 7 天结算一次，其它收入配置保留"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = IosSecondaryLabel,
@@ -720,6 +740,35 @@ fun IncomeSettingsScreen(
                         suffix = "/ 小时",
                         placeholder = "",
                         isError = parsedHourlyRateCents == null,
+                    )
+                }
+            }
+
+            IncomeMode.DAILY -> {
+                IosSectionHeader(text = "日薪")
+                IosGroup {
+                    MoneySettingsField(
+                        title = "税前日薪",
+                        subtitle = "上满一天即一天日薪，留空关闭收入展示",
+                        value = dailySalaryText,
+                        onValueChange = { if (it.length <= 12) dailySalaryText = it },
+                        tag = "daily_salary_input",
+                        suffix = "/ 天",
+                        placeholder = "",
+                        isError = parsedDailySalaryCents == null,
+                    )
+                    IosDivider(startPadding = 16.dp)
+                    WeeklyPayPreviewRow(
+                        label = "折算时薪",
+                        value = WorkLedgerMath.formatMoney(
+                            WorkLedgerMath.dailyDerivedHourlyRateCents(
+                                settings.copy(
+                                    dailySalaryCents = parsedDailySalaryCents
+                                        ?: settings.dailySalaryCents,
+                                ),
+                            ).toLong(),
+                        ),
+                        tag = "daily_derived_hourly_rate",
                     )
                 }
             }

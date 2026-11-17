@@ -35,7 +35,7 @@ class SetupScreenTest {
                 SetupScreen(
                     dynamicColorEnabled = false,
                     onDynamicColorEnabledChange = {},
-                    onComplete = { _, _, _, presentation, _, _, _, _, _, _ ->
+                    onComplete = { _, _, _, presentation, _, _, _, _, _, _, _ ->
                         completedPresentation = presentation
                     },
                 )
@@ -67,7 +67,7 @@ class SetupScreenTest {
                 SetupScreen(
                     dynamicColorEnabled = false,
                     onDynamicColorEnabledChange = {},
-                    onComplete = { _, _, _, _, incomeMode, hourlyRate, monthlySalary, _, _, _ ->
+                    onComplete = { _, _, _, _, incomeMode, hourlyRate, _, monthlySalary, _, _, _ ->
                         completedMode = incomeMode
                         completedHourlyRate = hourlyRate
                         completedMonthlySalary = monthlySalary
@@ -105,7 +105,7 @@ class SetupScreenTest {
                     dynamicColorEnabled = false,
                     onDynamicColorEnabledChange = {},
                     onComplete = {
-                            _, _, _, _, incomeMode, _, _, weeklySalary, weekStart, _ ->
+                            _, _, _, _, incomeMode, _, _, _, weeklySalary, weekStart, _ ->
                         completedMode = incomeMode
                         completedWeeklySalary = weeklySalary
                         completedWeekStart = weekStart
@@ -133,5 +133,43 @@ class SetupScreenTest {
         assertEquals(IncomeMode.WEEKLY, completedMode)
         assertEquals(200_000, completedWeeklySalary)
         assertEquals(DayOfWeek.SUNDAY, completedWeekStart)
+    }
+
+    @Test
+    fun onboardingCarriesDailySalaryIntoInitialSettings() {
+        var completedMode: IncomeMode? = null
+        var completedDailySalary = -1
+        var completedMonthlySalary = -1
+        composeRule.setContent {
+            WorkLedgerTheme {
+                SetupScreen(
+                    dynamicColorEnabled = false,
+                    onDynamicColorEnabledChange = {},
+                    onComplete = {
+                            _, _, _, _, incomeMode, _, dailySalary, monthlySalary, _, _, _ ->
+                        completedMode = incomeMode
+                        completedDailySalary = dailySalary
+                        completedMonthlySalary = monthlySalary
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_income_mode_DAILY")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("setup_daily_salary")
+            .performScrollTo()
+            .performTextInput("300")
+        composeRule.onNodeWithTag("setup_income_continue")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(IncomeMode.DAILY, completedMode)
+        assertEquals(30_000, completedDailySalary)
+        assertEquals(0, completedMonthlySalary)
     }
 }

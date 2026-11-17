@@ -43,6 +43,7 @@ enum class DayEditorPresentation(val label: String) {
 
 enum class IncomeMode(val label: String) {
     HOURLY("时薪"),
+    DAILY("日薪"),
     MONTHLY("月薪"),
     WEEKLY("周薪"),
 }
@@ -443,6 +444,7 @@ data class UserSettings(
     val defaultShift: ShiftType = ShiftType.DAY,
     val incomeMode: IncomeMode = IncomeMode.HOURLY,
     val hourlyRateCents: Int = 0,
+    val dailySalaryCents: Int = 0,
     val monthlySalaryCents: Int = 0,
     val weeklySalaryCents: Int = 0,
     val weekStartsOn: DayOfWeek = DayOfWeek.MONDAY,
@@ -501,6 +503,7 @@ data class UserSettings(
     val hasIncomeConfigured: Boolean
         get() = when (incomeMode) {
             IncomeMode.HOURLY -> hourlyRateCents > 0
+            IncomeMode.DAILY -> dailySalaryCents > 0
             IncomeMode.MONTHLY -> monthlySalaryCents > 0
             IncomeMode.WEEKLY -> weeklySalaryCents > 0
         }
@@ -509,6 +512,7 @@ data class UserSettings(
     fun payCycleSchedule(): PayCycleSchedule = when (incomeMode) {
         IncomeMode.WEEKLY -> WeeklyPayCycleSchedule(weekStartsOn)
         IncomeMode.HOURLY,
+        IncomeMode.DAILY,
         IncomeMode.MONTHLY,
         -> MonthlyPayCycleSchedule(
             startDay = payCycleStartDay,

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://t.me/DimensionID"><img src="https://img.shields.io/badge/Telegram-DimensionID-26A5E4?logo=telegram&logoColor=white" alt="Telegram" /></a>
-  <img src="https://img.shields.io/badge/Version-v1.2.1-2F80ED" alt="Version v1.2.1" />
+  <img src="https://img.shields.io/badge/Version-v1.2.2-2F80ED" alt="Version v1.2.2" />
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2EA44F" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Network-Offline-6B7280" alt="Offline" />
@@ -98,7 +98,7 @@
 - **工资结算**：冻结应发、收入明细、实发、到账日期和来源指纹；记录或设置变化后会标记快照已过期，并支持重新打开后生成新版本。
 - **结算历史与导出**：按年度查看已发和待登记实发的结算记录，并将单个周期的结算明细导出为本地 CSV。
 - **两种记法**：直接填总时长，或填上下班时间与休息时长，由应用自动算工时。
-- **收入估算**：首次引导可选时薪、月薪或周薪，三种配置分开保存；加班倍率或自定义加班时薪，以及周期型津贴和扣款独立计算；统计页按用户名称逐项展示多条自定义津贴和扣款，支持按工资周期、出勤日、仅一次或指定日期逐日计入，未到期日期单独显示为待到账；新记录默认自动加班，固定时薪生效后自动收起倍率控件。
+- **收入估算**：首次引导可选时薪、日薪、月薪或周薪，四种配置分开保存；加班倍率或自定义加班时薪，以及周期型津贴和扣款独立计算；统计页按用户名称逐项展示多条自定义津贴和扣款，支持按工资周期、出勤日、仅一次或指定日期逐日计入，未到期日期单独显示为待到账；新记录默认自动加班，固定时薪生效后自动收起倍率控件。
 - **法定节假日工资**：可为今年已公布的法定节假日逐日或整组选择日期，自定义 1.00–10.00 倍工资；调休上班优先覆盖节假日规则，工时、收入、预测、结算和统计使用同一口径。
 - **工资周期**：支持 1–31 日任意起始日月周期，也可切换为每 7 天结算的周薪模式；周起始日可选周一至周日，跨月、跨年连续滚动；收入目标与工时目标可选自然月或当前工资周期。
 - **周薪模式**：收入设置和首次引导均可选择周薪；税前周薪、周起始日与计划工作日单独保存，不影响既有小时或月薪配置；主页、统计、报表、结算、预测、提醒、小组件和备份统一使用 7 天周期。
@@ -122,17 +122,17 @@
 
 ## 下载
 
-当前源码版本：**v1.2.1（versionCode 64）**
+当前源码版本：**v1.2.2（versionCode 65）**
 
 | 文件 | 说明 |
 | --- | --- |
-| `记一笔-v1.2.1.apk` | 可直接安装的本地签名 Release APK |
-| `记一笔-v1.2.1-工程源码.zip` | 对应本仓库的完整源码与文档快照 |
-| `记一笔-v1.2.1-校验值.txt` | APK、源码 ZIP 与关键截图的 SHA-256 |
+| `记一笔-v1.2.2.apk` | 可直接安装的本地签名 Release APK |
+| `记一笔-v1.2.2-工程源码.zip` | 对应本仓库的完整源码与文档快照 |
+| `记一笔-v1.2.2-校验值.txt` | APK、源码 ZIP 与关键截图的 SHA-256 |
 
 APK SHA-256：`141a1fd56e946744547cdeab5ae6ef831a379891a5db847bb0bbae8dd8012d03`
 
-源码 ZIP SHA-256：见 `记一笔-v1.2.1-校验值.txt`。
+源码 ZIP SHA-256：见 `记一笔-v1.2.2-校验值.txt`。
 
 > 当前 APK 使用项目现有本地签名配置构建，不是应用商店正式分发签名。
 
@@ -169,9 +169,9 @@ cd Work-ledger
 ## 项目文档
 
 - [完整开发记录与版本历史](docs/README-FULL.md)
-- [v1.2.1 发布说明](docs/RELEASE-v1.2.1.md)
-- [v1.2.1 QA 清单](docs/QA-v1.2.1.md)
-- [v1.2.1 交接记录](docs/HANDOFF-v1.2.1.md)
+- [v1.2.2 发布说明](docs/RELEASE-v1.2.2.md)
+- [v1.2.2 QA 清单](docs/QA-v1.2.2.md)
+- [v1.2.2 交接记录](docs/HANDOFF-v1.2.2.md)
 - [v1.2.0 全量功能与修复交接](docs/HANDOFF-FULL-v1.2.0.md)
 - [当前断点与发布检查点](docs/aegis/work/2026-10-31-v1.0.20/20-checkpoint.md)
 - [MIT 许可证](LICENSE)

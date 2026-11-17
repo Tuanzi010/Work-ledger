@@ -160,6 +160,7 @@ object BackupComparator {
         if (
             current.incomeMode != incoming.incomeMode ||
             current.hourlyRateCents != incoming.hourlyRateCents ||
+            current.dailySalaryCents != incoming.dailySalaryCents ||
             current.monthlySalaryCents != incoming.monthlySalaryCents ||
             current.weeklySalaryCents != incoming.weeklySalaryCents ||
             current.weekStartsOn != incoming.weekStartsOn ||

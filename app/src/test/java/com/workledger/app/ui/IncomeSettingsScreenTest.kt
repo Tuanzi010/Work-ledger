@@ -565,4 +565,74 @@ class IncomeSettingsScreenTest {
             chipBounds.right <= 320f * composeRule.density.density + 1f,
         )
     }
+
+    @Test
+    fun dailyModeSavesDailySalaryAndKeepsOtherIncomeConfigs() {
+        var saved: UserSettings? = null
+        composeRule.setContent {
+            WorkLedgerTheme {
+                IncomeSettingsScreen(
+                    settings = UserSettings(
+                        onboardingComplete = true,
+                        incomeMode = IncomeMode.DAILY,
+                        hourlyRateCents = 3_000,
+                        dailySalaryCents = 30_000,
+                        monthlySalaryCents = 500_000,
+                        weeklySalaryCents = 200_000,
+                    ),
+                    today = LocalDate.of(2026, 11, 2),
+                    onBack = {},
+                    onSave = { saved = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("daily_salary_input")
+            .performScrollTo()
+            .performTextClearance()
+        composeRule.onNodeWithTag("daily_salary_input")
+            .performScrollTo()
+            .performTextInput("350")
+        composeRule.onNodeWithTag("save_income_settings").performClick()
+        composeRule.waitForIdle()
+
+        val updated = requireNotNull(saved)
+        assertEquals(IncomeMode.DAILY, updated.incomeMode)
+        assertEquals(35_000, updated.dailySalaryCents)
+        assertEquals(3_000, updated.hourlyRateCents)
+        assertEquals(500_000, updated.monthlySalaryCents)
+        assertEquals(200_000, updated.weeklySalaryCents)
+    }
+
+    @Test
+    fun switchingToDailyKeepsPayCycleFieldsAndShowsDerivedHourlyRate() {
+        composeRule.setContent {
+            WorkLedgerTheme {
+                IncomeSettingsScreen(
+                    settings = UserSettings(
+                        onboardingComplete = true,
+                        incomeMode = IncomeMode.HOURLY,
+                        hourlyRateCents = 3_000,
+                        dailySalaryCents = 24_000,
+                        payCycleStartDay = 26,
+                        payCycleEndDay = 25,
+                    ),
+                    today = LocalDate.of(2026, 11, 2),
+                    onBack = {},
+                    onSave = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("income_mode_DAILY")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("daily_salary_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_derived_hourly_rate")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("pay_cycle_current_period")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
 }
