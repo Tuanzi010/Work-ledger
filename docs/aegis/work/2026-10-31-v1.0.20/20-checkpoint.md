@@ -473,14 +473,15 @@ Full verification passed:
 - GitHub Release：`v1.2.1`（APK + source.zip + SHA256.txt），tag 指向展示仓库提交 `39c4bdc`（沿用既有发布惯例）。
 - 文档：`docs/RELEASE-v1.2.1.md`、`docs/QA-v1.2.1.md`、`docs/HANDOFF-v1.2.1.md`；产物：`outputs/v1.2.1`。
 
-## v1.2.2 日薪模式 — 已完成，暂缓发布（2026-11-17）
+## v1.2.2 日薪模式 — 已完成并发布（2026-11-17）
 
 - 源码：`1.2.2 / versionCode 65`；Room v7；备份 schema 10；CSV 17 列；包名 `com.workledger.app`。
 - `IncomeMode.DAILY` 正式开放，四套收入配置分开保存；折算时薪 = 日薪 × 60 ÷ 标准工时分钟。
 - 备份 schema 10 新增可选 `dailySalaryCents`，DataStore 新增 `daily_salary_cents`；结算来源哈希只在日薪生效时纳入。
 - 质量门：649 tests / 118 suites，0 failures，0 errors，0 skipped；Lint 无问题；Debug/Release 构建成功。
 - APK：9,089,830 bytes；SHA-256 `896e1437badbe3c3ab60bfa4376942009d99a9717d46353d121631999331cd38`；构建标识 `32f401ae`；无 `INTERNET`，v2 签名通过。
-- GitHub Release：暂缓发布。已撤回为草稿（`Draft`），远程 tag `v1.2.2` 已删除；附件与产物保留在 `outputs/v1.2.2`，等待用户确认后再发布。
+- GitHub Release：`v1.2.2` 已公开（2026-11-17 22:31 +08:00），tag 指向 `39c4bdc`，APK + source.zip + SHA256.txt 三个附件完整。
 - 文档：`docs/RELEASE-v1.2.2.md`、`docs/QA-v1.2.2.md`、`docs/HANDOFF-v1.2.2.md`；产物：`outputs/v1.2.2`。
 - 下一版本：`1.2.3 / 66`，按用户既定路线继续递增，只修阻断缺陷并延续每版质量门。
+
 
