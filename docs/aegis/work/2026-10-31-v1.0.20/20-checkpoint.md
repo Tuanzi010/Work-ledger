@@ -463,3 +463,23 @@ Full verification passed:
 - 旧产物基线未覆盖：v1.1.9 APK SHA-256 仍为 `2984c16319bc019dad8a20b9d0b76314e8e3b6ce00b2f4ed392b2b6490a46b64`，v1.1.9 源码 ZIP SHA-256 仍为 `cdec8a6eb581ac88aab791a55de4a385f23009b0485bbffcef334222fa1eecb4`。
 - 未完成：厂商真机帧率、功耗、触控、通知、生物识别、文件选择器、软键盘、横竖屏和折叠屏验收。
 - 下一步：只修阻断缺陷；发布 GitHub/Release 需用户明确确认。
+## v1.2.1 指定日期补贴 — 已完成并发布（2026-11-17）
+
+- 源码：`1.2.1 / versionCode 64`；Room v7；备份 schema 10；CSV 17 列；包名 `com.workledger.app`。
+- 自定义津贴/扣款新增「指定日期」计入方式，支持每月重复、多选月历、到达才计入（未来日期进「待到账」）。
+- 备份 schema 10 新增可选 `dates` / `repeatMonthly`，schema 1–9 与加密备份继续兼容。
+- 质量门：620 tests / 115 suites，0 failures，0 errors，0 skipped；Lint 无问题；Debug/Release 构建成功。
+- APK：9,089,830 bytes；SHA-256 `141a1fd56e946744547cdeab5ae6ef831a379891a5db847bb0bbae8dd8012d03`；构建标识 `105b43a0`。
+- GitHub Release：`v1.2.1`（APK + source.zip + SHA256.txt），tag 指向展示仓库提交 `39c4bdc`（沿用既有发布惯例）。
+- 文档：`docs/RELEASE-v1.2.1.md`、`docs/QA-v1.2.1.md`、`docs/HANDOFF-v1.2.1.md`；产物：`outputs/v1.2.1`。
+
+## v1.2.2 日薪模式 — 已完成并发布（2026-11-17）
+
+- 源码：`1.2.2 / versionCode 65`；Room v7；备份 schema 10；CSV 17 列；包名 `com.workledger.app`。
+- `IncomeMode.DAILY` 正式开放，四套收入配置分开保存；折算时薪 = 日薪 × 60 ÷ 标准工时分钟。
+- 备份 schema 10 新增可选 `dailySalaryCents`，DataStore 新增 `daily_salary_cents`；结算来源哈希只在日薪生效时纳入。
+- 质量门：649 tests / 118 suites，0 failures，0 errors，0 skipped；Lint 无问题；Debug/Release 构建成功。
+- APK：9,089,830 bytes；SHA-256 `896e1437badbe3c3ab60bfa4376942009d99a9717d46353d121631999331cd38`；构建标识 `32f401ae`；无 `INTERNET`，v2 签名通过。
+- GitHub Release：`v1.2.2`（APK + source.zip + SHA256.txt），tag 指向 `39c4bdc`。
+- 文档：`docs/RELEASE-v1.2.2.md`、`docs/QA-v1.2.2.md`、`docs/HANDOFF-v1.2.2.md`；产物：`outputs/v1.2.2`。
+- 下一版本：`1.2.3 / 66`，按用户既定路线继续递增，只修阻断缺陷并延续每版质量门。
