@@ -1226,4 +1226,4 @@ CSV 只备份工时记录和每笔记录的班次快照，不包含模板定义�
 - 修复收入设置副标题、我的页收入摘要、备份恢复预览与结算来源指纹四处日薪遗漏。
 - 新增 `DailyPayTest` 16 条、`DailyPayResponsiveTest` 3 条、`DailyPayScreenshotTest` 3 条及设置/备份/结算/UI 补充用例。
 - 质量门为 649 tests / 118 suites，0 failures，0 errors，0 skipped；Lint 无问题，Debug 与 Release 构建成功。
-- Release APK 为 1.2.2 / 65，SHA-256 `b163ee331cec5ff633a2e6faeb2c45ab6d074677c96853e732bff68558d0ae2a`，证书 SHA-256 `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`。
+- Release APK 为 1.2.2 / 65，SHA-256 `896e1437badbe3c3ab60bfa4376942009d99a9717d46353d121631999331cd38`，证书 SHA-256 `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`。
