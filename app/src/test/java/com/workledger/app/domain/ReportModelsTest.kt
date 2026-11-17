@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -115,6 +116,74 @@ class ReportModelsTest {
     }
 
     @Test
+    fun reportUsesCalendarAdjustedHolidayPayMultipliers() {
+        val date = LocalDate.of(2026, 10, 1)
+        val holidaySettings = settings.copy(
+            hourlyRateCents = 3_000,
+            fixedAllowanceCents = 0,
+            attendanceBonusCents = 0,
+            mealAllowanceCents = 0,
+            transportAllowanceCents = 0,
+            deductionCents = 0,
+            holidayPay = HolidayPaySettings(
+                enabled = true,
+                multiplierBp = 300,
+                dates = setOf(date),
+            ),
+        )
+        val override = CalendarOverride(
+            date = date,
+            type = CalendarOverrideType.MAKEUP_WORK,
+        )
+
+        val report = ReportMath.build(
+            records = listOf(workDay(date, 480)),
+            settings = holidaySettings,
+            adjustments = emptyList(),
+            start = date,
+            end = date,
+            holidayPayMultipliers = holidaySettings.holidayPayMultipliers(
+                mapOf(date to override),
+            ),
+        )
+
+        assertEquals(24_000L, report.dayIncomeCents)
+        assertEquals(24_000L, report.dailyRows.single().incomeCents)
+        assertEquals(24_000L, report.monthlyRows.single().estimatedIncomeCents)
+    }
+
+    @Test
+    fun weeklyReportUsesCustomMakeupWorkdayForDailyAndMonthlyIncome() {
+        val saturday = LocalDate.of(2026, 10, 31)
+        val weeklySettings = settings.copy(
+            incomeMode = IncomeMode.WEEKLY,
+            weeklySalaryCents = 500_000,
+            weekStartsOn = java.time.DayOfWeek.MONDAY,
+            fixedAllowanceCents = 0,
+            attendanceBonusCents = 0,
+            mealAllowanceCents = 0,
+            transportAllowanceCents = 0,
+            deductionCents = 0,
+        )
+        val overrides = mapOf(saturday to true)
+
+        val report = ReportMath.build(
+            records = listOf(workDay(saturday, 480)),
+            settings = weeklySettings,
+            adjustments = emptyList(),
+            start = saturday,
+            end = saturday,
+            scheduledWorkdayOverrides = overrides,
+        )
+
+        // 2026-10-26..11-01 has five normal workdays plus this makeup Saturday.
+        assertEquals(83_333L, report.dayIncomeCents)
+        assertEquals(83_333L, report.dailyRows.single().incomeCents)
+        assertEquals(83_333L, report.monthlyRows.single().estimatedIncomeCents)
+        assertEquals(0L, report.dailyRows.single().overtimeMinutes.toLong())
+    }
+
+    @Test
     fun reversedRangeIsNormalizedAndAnnualRowsStayInOrder() {
         val report = ReportMath.build(
             records = listOf(workDay(LocalDate.of(2026, 1, 2), 480)),
@@ -129,6 +198,44 @@ class ReportModelsTest {
         assertEquals(12, report.monthlyRows.size)
         assertEquals(1, report.monthlyRows.first().month.monthValue)
         assertEquals(12, report.monthlyRows.last().month.monthValue)
+    }
+
+    @Test
+    fun previousPeriodCrossesYearAndKeepsEqualLength() {
+        val period = ReportMath.previousPeriod(
+            start = LocalDate.of(2026, 1, 1),
+            end = LocalDate.of(2026, 1, 31),
+        )
+
+        assertEquals(LocalDate.of(2025, 12, 1), period.start)
+        assertEquals(LocalDate.of(2025, 12, 31), period.end)
+        assertEquals(31L, period.dayCount)
+    }
+
+    @Test
+    fun comparisonHandlesPositiveNegativeAndZeroBaselines() {
+        val current = ReportMath.build(
+            records = listOf(workDay(LocalDate.of(2026, 2, 2), 600)),
+            settings = settings,
+            adjustments = emptyList(),
+            start = LocalDate.of(2026, 2, 1),
+            end = LocalDate.of(2026, 2, 28),
+        )
+        val previous = ReportMath.build(
+            records = listOf(workDay(LocalDate.of(2026, 1, 5), 480)),
+            settings = settings,
+            adjustments = emptyList(),
+            start = LocalDate.of(2026, 1, 1),
+            end = LocalDate.of(2026, 1, 31),
+        )
+        val comparison = ReportMath.compare(current, previous)
+
+        assertEquals(120, comparison.minutesDelta)
+        assertEquals(25, comparison.minutesPercent)
+        assertEquals(0, comparison.workingDaysDelta)
+        assertTrue(comparison.dayIncomeDeltaCents > 0)
+        assertTrue(comparison.hasPreviousData)
+        assertNull(ReportMath.percentDelta(current = 10, previous = 0))
     }
 
     @Test
@@ -186,6 +293,42 @@ class ReportModelsTest {
         assertTrue(ics.contains("DTSTAMP:20261030T000000Z"))
     }
 
+    @Test
+    fun weeklyAnnualReportKeepsTwelveMonthRowsAndNoDuplicateDayPay() {
+        val weeklySettings = settings.copy(
+            incomeMode = IncomeMode.WEEKLY,
+            weeklySalaryCents = 700_000,
+            weekStartsOn = java.time.DayOfWeek.MONDAY,
+            fixedAllowanceCents = 0,
+            attendanceBonusCents = 0,
+            mealAllowanceCents = 0,
+            transportAllowanceCents = 0,
+            deductionCents = 0,
+        )
+        val records = (0 until 365)
+            .map { LocalDate.of(2026, 1, 1).plusDays(it.toLong()) }
+            .filter { it.dayOfWeek.value in 1..5 }
+            .map { workDay(it, 480) }
+
+        val report = ReportMath.build(
+            records = records,
+            settings = weeklySettings,
+            adjustments = emptyList(),
+            start = LocalDate.of(2026, 1, 1),
+            end = LocalDate.of(2026, 12, 31),
+        )
+
+        assertEquals(12, report.monthlyRows.size)
+        assertEquals(261, report.workingDays)
+        assertEquals(261, report.dailyRows.size)
+        assertTrue(report.monthlyRows.all { it.estimatedIncomeCents > 0L })
+        assertEquals(
+            report.dailyRows.sumOf { it.incomeCents },
+            report.monthlyRows.sumOf { it.estimatedIncomeCents },
+        )
+        assertEquals(36_540_000L, report.dayIncomeCents)
+        assertEquals(report.dayIncomeCents, report.expectedPayCents)
+    }
     private fun workDay(
         date: LocalDate,
         totalMinutes: Int,

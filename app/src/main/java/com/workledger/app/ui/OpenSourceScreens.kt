@@ -209,7 +209,7 @@ private fun OpenSourceThanksCard() {
                     Brush.linearGradient(
                         listOf(
                             IosBlueSoft.copy(alpha = 0.86f),
-                            Color.White.copy(alpha = 0.96f),
+                            ElevatedBackground.copy(alpha = 0.96f),
                             IosGreenSoft.copy(alpha = 0.66f),
                         ),
                     ),
@@ -220,7 +220,10 @@ private fun OpenSourceThanksCard() {
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .background(Color.White.copy(alpha = 0.82f), CircleShape),
+                    .background(
+                        ElevatedBackground.copy(alpha = 0.82f),
+                        CircleShape,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

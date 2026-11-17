@@ -97,6 +97,26 @@ class DataHealthAnalyzerTest {
     }
 
     @Test
+    fun healthyAutomaticBackupSuppressesDuplicateManualBackupReminder() {
+        val report = DataHealthAnalyzer.analyze(
+            records = listOf(workDay(today.minusDays(1), totalMinutes = 480)),
+            templates = listOf(template),
+            settings = healthySettings.copy(
+                backupReminderEnabled = true,
+                backupReminderAnchorEpochDay = today.minusDays(45).toEpochDay(),
+            ),
+            today = today,
+            backupHealth = BackupHealth(
+                state = BackupHealthState.HEALTHY,
+                lastSuccessDate = today.minusDays(1),
+                daysSinceSuccess = 1,
+            ),
+        )
+
+        assertFalse(report.issues.any { it.title == "备份可能已过期" })
+    }
+
+    @Test
     fun diagnosticTextDoesNotContainNotesOrAmounts() {
         val report = DataHealthAnalyzer.analyze(
             records = listOf(

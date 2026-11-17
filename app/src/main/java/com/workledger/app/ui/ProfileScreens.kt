@@ -46,6 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -60,9 +62,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.workledger.app.BuildConfig
+import com.workledger.app.domain.CustomIncomeCadence
+import com.workledger.app.domain.CustomIncomeRule
+import com.workledger.app.domain.CalendarOverride
 import com.workledger.app.domain.HolidayCatalog
+import com.workledger.app.domain.HolidayPaySettings
+import com.workledger.app.domain.GoalPeriodMode
 import com.workledger.app.domain.IncomeMode
+import com.workledger.app.domain.IncomeAdjustmentType
 import com.workledger.app.domain.PayCycle
+import com.workledger.app.domain.MonthlyPayCycleSchedule
+import com.workledger.app.domain.WeeklyPayConfig
+import com.workledger.app.domain.WeeklyPayCycleSchedule
 import com.workledger.app.domain.DayEditorPresentation
 import com.workledger.app.domain.ShiftType
 import com.workledger.app.domain.TimeEntryMode
@@ -71,6 +82,7 @@ import com.workledger.app.domain.WorkLedgerMath
 import com.workledger.app.domain.WorkProfile
 import com.workledger.app.domain.DEFAULT_PROFILE_ID
 import com.workledger.app.domain.ShiftColorKey
+import com.workledger.app.data.ProfileArchiveImportMode
 import com.workledger.app.ui.theme.ElevatedBackground
 import com.workledger.app.ui.theme.IosBlue
 import com.workledger.app.ui.theme.IosBlueSoft
@@ -90,6 +102,7 @@ import com.workledger.app.ui.theme.IosTertiaryLabel
 import com.workledger.app.ui.theme.WorkLedgerTokens
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.util.UUID
 
 @Composable
 fun ProfileScreen(
@@ -243,15 +256,19 @@ fun ProfileScreen(
                 symbol = "¥",
                 title = "收入设置",
                 subtitle = when {
-                    !settings.hasIncomeConfigured && settings.incomeMode ==
+                    !settings.hasIncomeConfigured -> when (settings.incomeMode) {
                         IncomeMode.HOURLY -> "未设置时薪，收入估算关闭"
-
-                    !settings.hasIncomeConfigured ->
-                        "未设置月薪，收入估算关闭"
+                        IncomeMode.MONTHLY -> "未设置月薪，收入估算关闭"
+                        IncomeMode.WEEKLY -> "未设置周薪，收入估算关闭"
+                    }
 
                     settings.incomeMode == IncomeMode.HOURLY ->
                         "时薪 ¥${WorkLedgerMath.formatHourlyRate(settings.hourlyRateCents)}" +
                             " · ${settings.payCycleStartDay}–${settings.payCycleEndDay}日"
+
+                    settings.incomeMode == IncomeMode.WEEKLY ->
+                        "周薪 ${WorkLedgerMath.formatMoney(settings.weeklySalaryCents.toLong())}" +
+                            " · 每周${weekStartsOnLabel(settings.weekStartsOn).removePrefix("周")}"
 
                     else -> "月薪 ${
                         WorkLedgerMath.formatMoney(settings.monthlySalaryCents.toLong())
@@ -355,6 +372,7 @@ fun ProfileScreen(
             Spacer(Modifier.height(112.dp))
         }
     }
+
 }
 
 private fun profileSettingsSummary(
@@ -401,6 +419,8 @@ fun IncomeSettingsScreen(
     today: LocalDate,
     onBack: () -> Unit,
     onSave: (UserSettings) -> Unit,
+    holidayCatalog: HolidayCatalog = HolidayCatalog.builtin,
+    calendarOverrides: Map<LocalDate, CalendarOverride> = emptyMap(),
 ) {
     var mode by remember(settings.incomeMode) {
         mutableStateOf(settings.incomeMode)
@@ -421,11 +441,46 @@ fun IncomeSettingsScreen(
                 .orEmpty(),
         )
     }
+    var weeklySalaryText by remember(settings.weeklySalaryCents) {
+        mutableStateOf(
+            settings.weeklySalaryCents
+                .takeIf { it > 0 }
+                ?.let { WorkLedgerMath.formatMoney(it.toLong()).removePrefix("¥") }
+                .orEmpty(),
+        )
+    }
+    var weekStartsOnName by remember(settings.weekStartsOn) {
+        mutableStateOf(settings.weekStartsOn.name)
+    }
     var workdayMultiplier by remember(settings.workdayOvertimeMultiplierBp) {
         mutableIntStateOf(settings.workdayOvertimeMultiplierBp)
     }
     var offdayMultiplier by remember(settings.offdayOvertimeMultiplierBp) {
         mutableIntStateOf(settings.offdayOvertimeMultiplierBp)
+    }
+    var workdayMultiplierText by remember(settings.workdayOvertimeMultiplierBp) {
+        mutableStateOf(
+            WorkLedgerMath.formatMultiplier(
+                settings.workdayOvertimeMultiplierBp,
+            ).removeSuffix("×"),
+        )
+    }
+    var offdayMultiplierText by remember(settings.offdayOvertimeMultiplierBp) {
+        mutableStateOf(
+            WorkLedgerMath.formatMultiplier(
+                settings.offdayOvertimeMultiplierBp,
+            ).removeSuffix("×"),
+        )
+    }
+    var workdayOvertimeRateText by remember(
+        settings.workdayOvertimeHourlyRateCents,
+    ) {
+        mutableStateOf(moneyText(settings.workdayOvertimeHourlyRateCents))
+    }
+    var offdayOvertimeRateText by remember(
+        settings.offdayOvertimeHourlyRateCents,
+    ) {
+        mutableStateOf(moneyText(settings.offdayOvertimeHourlyRateCents))
     }
     var fixedAllowanceText by remember(settings.fixedAllowanceCents) {
         mutableStateOf(moneyText(settings.fixedAllowanceCents))
@@ -453,12 +508,30 @@ fun IncomeSettingsScreen(
                 .orEmpty(),
         )
     }
+    var goalPeriodMode by remember(settings.goalPeriodMode) {
+        mutableStateOf(settings.goalPeriodMode)
+    }
     var startDayText by remember(settings.payCycleStartDay) {
         mutableStateOf(settings.payCycleStartDay.toString())
     }
     var endDayText by remember(settings.payCycleEndDay) {
         mutableStateOf(settings.payCycleEndDay.toString())
     }
+    var customIncomeRules by remember(settings.customIncomeRules) {
+        mutableStateOf(settings.customIncomeRules)
+    }
+    var holidayPay by remember(settings.holidayPay) {
+        mutableStateOf(settings.holidayPay)
+    }
+    var holidayMultiplierText by remember(settings.holidayPay.multiplierBp) {
+        mutableStateOf(
+            WorkLedgerMath.formatMultiplier(settings.holidayPay.multiplierBp)
+                .removeSuffix("×"),
+        )
+    }
+    var customRuleDialogOpen by remember { mutableStateOf(false) }
+    var editingCustomRule by remember { mutableStateOf<CustomIncomeRule?>(null) }
+    var deletingCustomRule by remember { mutableStateOf<CustomIncomeRule?>(null) }
 
     val parsedHourlyRateCents = parseOptionalMoney(
         hourlyRateText,
@@ -466,6 +539,10 @@ fun IncomeSettingsScreen(
     )
     val parsedMonthlySalaryCents = parseOptionalMoney(
         monthlySalaryText,
+        WorkLedgerMath.MAX_MONEY_CENTS,
+    )
+    val parsedWeeklySalaryCents = parseOptionalMoney(
+        weeklySalaryText,
         WorkLedgerMath.MAX_MONEY_CENTS,
     )
     val parsedFixedAllowanceCents = parseOptionalMoney(
@@ -497,10 +574,55 @@ fun IncomeSettingsScreen(
     } else {
         WorkLedgerMath.parseTargetHoursToMinutes(hoursTargetText)
     }
+    val parsedWorkdayMultiplier =
+        WorkLedgerMath.parseMultiplierToBasisPoints(workdayMultiplierText)
+    val parsedOffdayMultiplier =
+        WorkLedgerMath.parseMultiplierToBasisPoints(offdayMultiplierText)
+    val parsedHolidayMultiplier =
+        WorkLedgerMath.parseHolidayMultiplierToBasisPoints(holidayMultiplierText)
+    val parsedWorkdayOvertimeRate = parseOptionalMoney(
+        workdayOvertimeRateText,
+        WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
+    )
+    val parsedOffdayOvertimeRate = parseOptionalMoney(
+        offdayOvertimeRateText,
+        WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
+    )
+    val workdayOvertimeValid =
+        (parsedWorkdayOvertimeRate ?: 0) > 0 || parsedWorkdayMultiplier != null
+    val offdayOvertimeValid =
+        (parsedOffdayOvertimeRate ?: 0) > 0 || parsedOffdayMultiplier != null
     val startDay = startDayText.toIntOrNull()?.takeIf { it in 1..31 }
     val endDay = endDayText.toIntOrNull()?.takeIf { it in 1..31 }
+    val weekStartsOn = DayOfWeek.entries
+        .firstOrNull { it.name == weekStartsOnName }
+        ?: DayOfWeek.MONDAY
+    val weeklyCyclePreview = WeeklyPayCycleSchedule(weekStartsOn)
+        .cycleContaining(today)
+    val weeklyScheduledOverrides = calendarOverrides.mapValues { (_, marking) ->
+        when {
+            marking.type.forcesWorkday -> true
+            marking.isDayOff -> false
+            else -> false
+        }
+    }
+    val weeklyPlannedDays = WorkLedgerMath.plannedDays(
+        start = weeklyCyclePreview.start,
+        end = weeklyCyclePreview.end,
+        workdays = settings.workdays,
+        scheduledWorkdayOverrides = weeklyScheduledOverrides,
+    )
+    val weeklyDerivedHourlyRateCents = WorkLedgerMath.weeklyDerivedHourlyRateCents(
+        config = WeeklyPayConfig(
+            weeklySalaryCents = parsedWeeklySalaryCents ?: 0,
+            weekStartsOn = weekStartsOn,
+        ),
+        plannedDays = weeklyPlannedDays,
+        standardMinutes = settings.standardMinutes,
+    )
     val valid = parsedHourlyRateCents != null &&
         parsedMonthlySalaryCents != null &&
+        parsedWeeklySalaryCents != null &&
         parsedFixedAllowanceCents != null &&
         parsedAttendanceBonusCents != null &&
         parsedMealAllowanceCents != null &&
@@ -508,10 +630,13 @@ fun IncomeSettingsScreen(
         parsedDeductionCents != null &&
         parsedIncomeTargetCents != null &&
         parsedTargetMinutes != null &&
-        startDay != null &&
-        endDay != null
+        workdayOvertimeValid &&
+        offdayOvertimeValid &&
+        (!holidayPay.enabled || parsedHolidayMultiplier != null) &&
+        holidayPay.dates.size <= HolidayPaySettings.MAX_DATES &&
+        (mode == IncomeMode.WEEKLY || (startDay != null && endDay != null))
     val cyclePreview = if (startDay != null && endDay != null) {
-        PayCycle.containing(today, startDay, endDay)
+        MonthlyPayCycleSchedule(startDay, endDay).cycleContaining(today)
     } else {
         null
     }
@@ -519,8 +644,16 @@ fun IncomeSettingsScreen(
         incomeMode = mode,
         hourlyRateCents = parsedHourlyRateCents ?: settings.hourlyRateCents,
         monthlySalaryCents = parsedMonthlySalaryCents ?: settings.monthlySalaryCents,
-        workdayOvertimeMultiplierBp = workdayMultiplier,
-        offdayOvertimeMultiplierBp = offdayMultiplier,
+        weeklySalaryCents = parsedWeeklySalaryCents ?: settings.weeklySalaryCents,
+        weekStartsOn = weekStartsOn,
+        workdayOvertimeMultiplierBp =
+            parsedWorkdayMultiplier ?: settings.workdayOvertimeMultiplierBp,
+        offdayOvertimeMultiplierBp =
+            parsedOffdayMultiplier ?: settings.offdayOvertimeMultiplierBp,
+        workdayOvertimeHourlyRateCents =
+            parsedWorkdayOvertimeRate ?: settings.workdayOvertimeHourlyRateCents,
+        offdayOvertimeHourlyRateCents =
+            parsedOffdayOvertimeRate ?: settings.offdayOvertimeHourlyRateCents,
         fixedAllowanceCents = parsedFixedAllowanceCents ?: settings.fixedAllowanceCents,
         attendanceBonusCents = parsedAttendanceBonusCents
             ?: settings.attendanceBonusCents,
@@ -531,14 +664,19 @@ fun IncomeSettingsScreen(
         monthlyIncomeTargetCents = parsedIncomeTargetCents
             ?: settings.monthlyIncomeTargetCents,
         monthlyTargetMinutes = parsedTargetMinutes ?: settings.monthlyTargetMinutes,
+        goalPeriodMode = goalPeriodMode,
         payCycleStartDay = startDay ?: settings.payCycleStartDay,
         payCycleEndDay = endDay ?: settings.payCycleEndDay,
+        customIncomeRules = customIncomeRules,
+        holidayPay = holidayPay.copy(
+            multiplierBp = parsedHolidayMultiplier ?: holidayPay.multiplierBp,
+        ),
     )
 
     MiuixExperimentRoot(enabled = settings.miuixExperimentalEnabled) {
         SettingsSubpage(
             title = "收入设置",
-            subtitle = "时薪与月薪分开保存，按工资周期统计",
+            subtitle = "时薪、月薪与周薪分开保存",
             testTag = "income_settings_screen",
             saveEnabled = valid,
             saveTag = "save_income_settings",
@@ -557,10 +695,10 @@ fun IncomeSettingsScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = if (mode == IncomeMode.HOURLY) {
-                        "按小时和加班倍率估算，月薪配置保留"
-                    } else {
-                        "按基本工资、出勤与加班估算，时薪保留"
+                    text = when (mode) {
+                        IncomeMode.HOURLY -> "按时薪和加班规则估算，月薪与周薪配置保留"
+                        IncomeMode.MONTHLY -> "按月薪折算，时薪与周薪配置保留"
+                        IncomeMode.WEEKLY -> "每 7 天结算一次，时薪与月薪配置保留"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = IosSecondaryLabel,
@@ -569,39 +707,129 @@ fun IncomeSettingsScreen(
         }
 
         Spacer(Modifier.height(20.dp))
-        if (mode == IncomeMode.HOURLY) {
-            IosSectionHeader(text = "时薪")
-            IosGroup {
-                MoneySettingsField(
-                    title = "每小时收入",
-                    subtitle = "留空或填 0 关闭收入展示",
-                    value = hourlyRateText,
-                    onValueChange = { if (it.length <= 9) hourlyRateText = it },
-                    tag = "hourly_rate_input",
-                    suffix = "/ 小时",
-                    placeholder = "",
-                    isError = parsedHourlyRateCents == null,
-                )
+        when (mode) {
+            IncomeMode.HOURLY -> {
+                IosSectionHeader(text = "时薪")
+                IosGroup {
+                    MoneySettingsField(
+                        title = "每小时收入",
+                        subtitle = "留空或填 0 关闭收入展示",
+                        value = hourlyRateText,
+                        onValueChange = { if (it.length <= 9) hourlyRateText = it },
+                        tag = "hourly_rate_input",
+                        suffix = "/ 小时",
+                        placeholder = "",
+                        isError = parsedHourlyRateCents == null,
+                    )
+                }
             }
-        } else {
-            IosSectionHeader(text = "月薪")
-            IosGroup {
-                MoneySettingsField(
-                    title = "税前月薪",
-                    subtitle = "按计划工作日折算，未记满显示预计",
-                    value = monthlySalaryText,
-                    onValueChange = { if (it.length <= 12) monthlySalaryText = it },
-                    tag = "monthly_salary_input",
-                    suffix = "/ 月",
-                    placeholder = "",
-                    isError = parsedMonthlySalaryCents == null,
-                )
+
+            IncomeMode.MONTHLY -> {
+                IosSectionHeader(text = "月薪")
+                IosGroup {
+                    MoneySettingsField(
+                        title = "税前月薪",
+                        subtitle = "按计划工作日折算，未记满显示预计",
+                        value = monthlySalaryText,
+                        onValueChange = { if (it.length <= 12) monthlySalaryText = it },
+                        tag = "monthly_salary_input",
+                        suffix = "/ 月",
+                        placeholder = "",
+                        isError = parsedMonthlySalaryCents == null,
+                    )
+                }
+            }
+
+            IncomeMode.WEEKLY -> {
+                IosSectionHeader(text = "周薪")
+                IosGroup {
+                    MoneySettingsField(
+                        title = "税前周薪",
+                        subtitle = "每 7 天固定结算，留空关闭收入展示",
+                        value = weeklySalaryText,
+                        onValueChange = { if (it.length <= 12) weeklySalaryText = it },
+                        tag = "weekly_salary_input",
+                        suffix = "/ 周",
+                        placeholder = "",
+                        isError = parsedWeeklySalaryCents == null,
+                    )
+                    IosDivider(startPadding = 16.dp)
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "每周起始日",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = IosSecondaryLabel,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            weekdayOptions.forEach { (day, label) ->
+                                IosChoiceChip(
+                                    label = label,
+                                    selected = day == weekStartsOn,
+                                    onClick = { weekStartsOnName = day.name },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
+                                    testTag = "week_start_${day.value}",
+                                    role = Role.RadioButton,
+                                    onClickLabel = "从星期${label}开始",
+                                    shape = RoundedCornerShape(10.dp),
+                                    minHeight = 0.dp,
+                                    horizontalPadding = 0.dp,
+                                    verticalPadding = 0.dp,
+                                )
+                            }
+                        }
+                    }
+                    IosDivider(startPadding = 16.dp)
+                    WeeklyPayPreviewRow(
+                        label = "计划工作日",
+                        value = "$weeklyPlannedDays 天",
+                        tag = "weekly_planned_days",
+                    )
+                    WeeklyPayPreviewRow(
+                        label = "折算时薪",
+                        value = WorkLedgerMath.formatMoney(
+                            weeklyDerivedHourlyRateCents.toLong(),
+                        ),
+                        tag = "weekly_derived_hourly_rate",
+                    )
+                }
             }
         }
 
         Spacer(Modifier.height(20.dp))
         IosSectionHeader(text = "工资周期")
         IosGroup {
+            if (mode == IncomeMode.WEEKLY) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Text(
+                        text = "本周期 ${weeklyCyclePreview.label}",
+                        modifier = Modifier.testTag("weekly_pay_cycle_current_period"),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = IosLabel,
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = "从每${weekStartsOnLabel(weekStartsOn)}开始，固定 7 天",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IosSecondaryLabel,
+                    )
+                }
+                IosDivider(startPadding = 16.dp)
+                WeeklyPayPreviewRow(
+                    label = "结算方式",
+                    value = "每 7 天一次",
+                    tag = "weekly_pay_cycle_rule",
+                )
+            } else {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -683,27 +911,79 @@ fun IncomeSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = IosSecondaryLabel,
             )
+            }
         }
 
         Spacer(Modifier.height(20.dp))
-        IosSectionHeader(text = "加班倍率")
+        IosSectionHeader(text = "加班工资", trailing = "固定时薪优先")
         IosGroup {
-            OvertimeMultiplierRow(
+            OvertimeCompensationRow(
                 title = "工作日加班",
                 subtitle = "计划工作日超过标准工时的部分",
                 selectedBasisPoints = workdayMultiplier,
-                onSelect = { workdayMultiplier = it },
+                customValue = workdayMultiplierText,
+                fixedHourlyRateValue = workdayOvertimeRateText,
+                onSelect = {
+                    workdayMultiplier = it
+                    workdayMultiplierText =
+                        WorkLedgerMath.formatMultiplier(it).removeSuffix("×")
+                },
+                onCustomValueChange = { text ->
+                    workdayMultiplierText = text.take(6)
+                    WorkLedgerMath.parseMultiplierToBasisPoints(text)
+                        ?.let { workdayMultiplier = it }
+                },
+                onFixedHourlyRateChange = {
+                    workdayOvertimeRateText = it.take(12)
+                },
                 tagPrefix = "workday_multiplier",
             )
             IosDivider(startPadding = 16.dp)
-            OvertimeMultiplierRow(
+            OvertimeCompensationRow(
                 title = "休息日加班",
                 subtitle = "非计划工作日默认全部按加班计算",
                 selectedBasisPoints = offdayMultiplier,
-                onSelect = { offdayMultiplier = it },
+                customValue = offdayMultiplierText,
+                fixedHourlyRateValue = offdayOvertimeRateText,
+                onSelect = {
+                    offdayMultiplier = it
+                    offdayMultiplierText =
+                        WorkLedgerMath.formatMultiplier(it).removeSuffix("×")
+                },
+                onCustomValueChange = { text ->
+                    offdayMultiplierText = text.take(6)
+                    WorkLedgerMath.parseMultiplierToBasisPoints(text)
+                        ?.let { offdayMultiplier = it }
+                },
+                onFixedHourlyRateChange = {
+                    offdayOvertimeRateText = it.take(12)
+                },
                 tagPrefix = "offday_multiplier",
             )
         }
+
+        Spacer(Modifier.height(20.dp))
+        HolidayPaySection(
+            settings = holidayPay,
+            multiplierText = holidayMultiplierText,
+            onMultiplierTextChange = { text ->
+                val nextText = text.take(6)
+                holidayMultiplierText = nextText
+                WorkLedgerMath.parseHolidayMultiplierToBasisPoints(nextText)
+                    ?.let { holidayPay = holidayPay.copy(multiplierBp = it) }
+            },
+            onEnabledChange = { enabled ->
+                holidayPay = holidayPay.copy(enabled = enabled)
+            },
+            onDatesChange = { dates ->
+                holidayPay = holidayPay.copy(
+                    dates = dates.take(HolidayPaySettings.MAX_DATES).toSet(),
+                )
+            },
+            catalog = holidayCatalog,
+            overrides = calendarOverrides,
+            currentYear = today.year,
+        )
 
         Spacer(Modifier.height(20.dp))
         IosSectionHeader(text = "津贴与扣款", trailing = "按已记录出勤")
@@ -770,8 +1050,101 @@ fun IncomeSettingsScreen(
         }
 
         Spacer(Modifier.height(20.dp))
-        IosSectionHeader(text = "月度目标", trailing = "可留空")
+        IosSectionHeader(
+            text = "自定义津贴与扣款",
+            trailing = "${customIncomeRules.size} 项",
+        )
         IosGroup {
+            if (customIncomeRules.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                ) {
+                    Text(
+                        text = "还没有自定义项目",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = IosLabel,
+                    )
+                    Text(
+                        text = "可设置每个工资周期、每个出勤日或仅一次",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IosSecondaryLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                customIncomeRules.forEachIndexed { index, rule ->
+                    CustomIncomeRuleRow(
+                        rule = rule,
+                        onEdit = {
+                            editingCustomRule = rule
+                            customRuleDialogOpen = true
+                        },
+                        onDelete = { deletingCustomRule = rule },
+                    )
+                    if (index != customIncomeRules.lastIndex) {
+                        IosDivider(startPadding = 16.dp)
+                    }
+                }
+            }
+            IosDivider(startPadding = 16.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = WorkLedgerTokens.TouchTarget)
+                    .testTag("custom_income_rule_add")
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "新增自定义津贴或扣款",
+                    ) {
+                        editingCustomRule = null
+                        customRuleDialogOpen = true
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "＋ 新增自定义项目",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = IosBlue,
+                )
+                Text(
+                    text = "支持周期、出勤日和仅一次",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IosSecondaryLabel,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        IosSectionHeader(text = "目标", trailing = "可留空")
+        IosGroup {
+            Column(
+                modifier = Modifier.padding(
+                    horizontal = WorkLedgerTokens.CardPadding,
+                    vertical = 14.dp,
+                ),
+            ) {
+                IosSegmentedControl(
+                    options = GoalPeriodMode.entries.toList(),
+                    selected = goalPeriodMode,
+                    label = GoalPeriodMode::label,
+                    onSelect = { goalPeriodMode = it },
+                    optionTag = { option -> "goal_period_${option.name}" },
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "统计与小组件共用所选日期范围",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IosDivider(startPadding = 16.dp)
             MoneySettingsField(
                 title = "收入目标",
                 subtitle = "统计页显示收入完成度",
@@ -806,7 +1179,11 @@ fun IncomeSettingsScreen(
         if (!valid) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "请检查金额、目标与 1–31 的日期",
+                text = if (mode == IncomeMode.WEEKLY) {
+                    "请检查金额、加班工资与目标"
+                } else {
+                    "请检查金额、加班工资、目标与 1–31 的日期"
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
@@ -827,6 +1204,45 @@ fun IncomeSettingsScreen(
                 textAlign = TextAlign.Center,
             )
         }
+    }
+
+    if (customRuleDialogOpen) {
+        CustomIncomeRuleDialog(
+            initial = editingCustomRule,
+            defaultCycleStart = cyclePreview?.start
+                ?: settings.payCycleContaining(today).start,
+            onDismiss = {
+                customRuleDialogOpen = false
+                editingCustomRule = null
+            },
+            onConfirm = { rule ->
+                customIncomeRules = if (editingCustomRule == null) {
+                    customIncomeRules + rule
+                } else {
+                    customIncomeRules.map { existing ->
+                        if (existing.id == rule.id) rule else existing
+                    }
+                }
+                customRuleDialogOpen = false
+                editingCustomRule = null
+            },
+        )
+    }
+
+    deletingCustomRule?.let { rule ->
+        LedgerConfirmDialog(
+            title = "删除“${rule.name}”？",
+            message = "删除后不会再计入任何工资周期，保存收入设置后生效",
+            confirmLabel = "删除",
+            destructive = true,
+            onConfirm = {
+                customIncomeRules = customIncomeRules.filterNot {
+                    it.id == rule.id
+                }
+                deletingCustomRule = null
+            },
+            onDismiss = { deletingCustomRule = null },
+        )
     }
 }
 
@@ -1234,7 +1650,7 @@ internal fun EditorPresentationPicker(
                             .clip(RoundedCornerShape(10.dp))
                             .background(
                                 if (isSelected) {
-                                    Color.White.copy(alpha = 0.72f)
+                                    ElevatedBackground.copy(alpha = 0.72f)
                                 } else {
                                     IosFill
                                 },
@@ -1326,6 +1742,7 @@ internal fun EditorPresentationPicker(
 fun AboutPrivacyScreen(
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     SettingsSubpage(
         title = "关于与隐私",
         subtitle = "一个轻量、按天记录的记一笔",
@@ -1347,16 +1764,42 @@ fun AboutPrivacyScreen(
                         cornerRadius = 15.dp,
                     )
                     Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("about_build_identity")
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "复制构建信息",
+                                onClick = { BuildIdentity.copy(context) },
+                            ),
+                    ) {
                         Text(
                             text = "记一笔",
                             style = MaterialTheme.typography.titleLarge,
                             color = IosLabel,
                         )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "版本 ${BuildIdentity.compact}",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IosSecondaryLabel,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "复制",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = IosBlue,
+                            )
+                        }
                         Text(
-                            text = "版本 ${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = IosSecondaryLabel,
+                            text = BuildIdentity.detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IosTertiaryLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -1577,49 +2020,495 @@ private fun ProfileSymbol(
 }
 
 @Composable
-private fun OvertimeMultiplierRow(
+private fun OvertimeCompensationRow(
     title: String,
     subtitle: String,
     selectedBasisPoints: Int,
+    customValue: String,
+    fixedHourlyRateValue: String,
     onSelect: (Int) -> Unit,
+    onCustomValueChange: (String) -> Unit,
+    onFixedHourlyRateChange: (String) -> Unit,
     tagPrefix: String,
 ) {
     val options = listOf(100, 150, 200, 300)
-    Column(modifier = Modifier.padding(16.dp)) {
+    val fixedHourlyRateCents = parseOptionalMoney(
+        fixedHourlyRateValue,
+        WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
+    ) ?: 0
+    val usesFixedHourlyRate = fixedHourlyRateCents > 0
+    val modeColor = if (usesFixedHourlyRate) IosGreen else IosBlue
+    val modeBackground = if (usesFixedHourlyRate) IosGreenSoft else IosBlueSoft
+
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .semantics {
+                stateDescription = if (usesFixedHourlyRate) {
+                    "按自定义加班工资计算，倍率设置已隐藏"
+                } else {
+                    "按加班倍率计算"
+                }
+            },
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = IosLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Surface(
+                shape = CircleShape,
+                color = modeBackground,
+                contentColor = modeColor,
+            ) {
+                Text(
+                    text = if (usesFixedHourlyRate) {
+                        "固定时薪"
+                    } else {
+                        "${WorkLedgerMath.formatMultiplier(selectedBasisPoints)} 倍率"
+                    },
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        LedgerTextField(
+            value = fixedHourlyRateValue,
+            onValueChange = onFixedHourlyRateChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${tagPrefix}_fixed_hourly_rate"),
+            label = "自定义加班工资",
+            prefixText = "¥",
+            suffixText = "/ 小时",
+            placeholder = "留空则按加班倍率计算",
+            singleLine = true,
+            isError = parseOptionalMoney(
+                fixedHourlyRateValue,
+                WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
+            ) == null,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Done,
+            ),
+        )
+        Spacer(Modifier.height(9.dp))
+        if (usesFixedHourlyRate) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${tagPrefix}_fixed_rate_summary"),
+                shape = RoundedCornerShape(WorkLedgerTokens.InnerRadius),
+                color = IosGreenSoft,
+                border = BorderStroke(1.dp, IosGreen.copy(alpha = 0.16f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(IosGreen),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "✓",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                        )
+                    }
+                    Spacer(Modifier.width(9.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "当前按自定义时薪计算",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = IosLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${
+                                WorkLedgerMath.formatMoney(
+                                    fixedHourlyRateCents.toLong(),
+                                )
+                            } / 小时 × 实际加班时长",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IosSecondaryLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = "未填写固定时薪，继续按下方倍率计算",
+                style = MaterialTheme.typography.labelSmall,
+                color = IosSecondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(10.dp))
+            IosSegmentedControl(
+                options = options,
+                selected = selectedBasisPoints,
+                label = WorkLedgerMath::formatMultiplier,
+                onSelect = onSelect,
+                optionTag = { basisPoints ->
+                    "${tagPrefix}_${basisPoints}"
+                },
+            )
+            Spacer(Modifier.height(10.dp))
+            LedgerTextField(
+                value = customValue,
+                onValueChange = onCustomValueChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${tagPrefix}_custom"),
+                label = "自定义倍率",
+                suffixText = "×",
+                placeholder = "1.25",
+                singleLine = true,
+                isError =
+                    WorkLedgerMath.parseMultiplierToBasisPoints(customValue) == null,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomIncomeRuleRow(
+    rule: CustomIncomeRule,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val cadenceDetail = when (rule.cadence) {
+        CustomIncomeCadence.PAY_CYCLE -> "每个工资周期"
+        CustomIncomeCadence.WORKDAY -> "每个出勤日"
+        CustomIncomeCadence.ONE_TIME ->
+            "仅一次 · ${rule.targetCycleStart ?: "未指定周期"}"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = rule.name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = IosLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = WorkLedgerMath.formatMoney(rule.amountCents.toLong()),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (rule.type.isDeduction) IosOrange else IosGreen,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = "${rule.type.label} · $cadenceDetail",
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TextButton(
+            onClick = onEdit,
+            modifier = Modifier.heightIn(min = WorkLedgerTokens.TouchTarget),
         ) {
             Text(
-                text = title,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge,
-                color = IosLabel,
-            )
-            Text(
-                text = WorkLedgerMath.formatMultiplier(selectedBasisPoints),
+                text = "修改",
                 style = MaterialTheme.typography.labelMedium,
                 color = IosBlue,
             )
         }
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = IosSecondaryLabel,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(10.dp))
-        IosSegmentedControl(
-            options = options,
-            selected = selectedBasisPoints,
-            label = WorkLedgerMath::formatMultiplier,
-            onSelect = onSelect,
-            optionTag = { basisPoints ->
-                "${tagPrefix}_${basisPoints}"
-            },
+        TextButton(
+            onClick = onDelete,
+            modifier = Modifier.heightIn(min = WorkLedgerTokens.TouchTarget),
+        ) {
+            Text(
+                text = "删除",
+                style = MaterialTheme.typography.labelMedium,
+                color = IosRed,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomIncomeRuleDialog(
+    initial: CustomIncomeRule?,
+    defaultCycleStart: LocalDate,
+    onDismiss: () -> Unit,
+    onConfirm: (CustomIncomeRule) -> Unit,
+) {
+    var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
+    var amountText by remember(initial) {
+        mutableStateOf(
+            initial?.amountCents
+                ?.let { WorkLedgerMath.formatMoney(it.toLong()).removePrefix("¥") }
+                .orEmpty(),
         )
     }
+    var typeName by remember(initial) {
+        mutableStateOf(
+            (initial?.type ?: IncomeAdjustmentType.ALLOWANCE).name,
+        )
+    }
+    var cadenceName by remember(initial) {
+        mutableStateOf(
+            (initial?.cadence ?: CustomIncomeCadence.PAY_CYCLE).name,
+        )
+    }
+    var targetCycleStart by remember(initial) {
+        mutableStateOf(initial?.targetCycleStart ?: defaultCycleStart)
+    }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val amountCents = WorkLedgerMath.parseMoneyToCents(
+        input = amountText,
+        maxCents = WorkLedgerMath.MAX_MONEY_CENTS,
+    )
+    val type = IncomeAdjustmentType.entries.firstOrNull { it.name == typeName }
+        ?: IncomeAdjustmentType.ALLOWANCE
+    val cadence = CustomIncomeCadence.entries.firstOrNull {
+        it.name == cadenceName
+    } ?: CustomIncomeCadence.PAY_CYCLE
+    val canSave = name.trim().isNotEmpty() &&
+        name.trim().length <= 40 &&
+        amountCents != null &&
+        amountCents > 0
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .imePadding(),
+            shape = RoundedCornerShape(20.dp),
+            color = ElevatedBackground,
+            contentColor = IosLabel,
+        ) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 680.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+            ) {
+                Text(
+                    text = if (initial == null) {
+                        "新增自定义津贴或扣款"
+                    } else {
+                        "修改自定义项目"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = IosLabel,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "设置金额与计入方式，保存收入设置后生效",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(14.dp))
+                LedgerTextField(
+                    value = name,
+                    onValueChange = { name = it.take(40) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_income_rule_name"),
+                    label = "项目名称",
+                    placeholder = "夜班补贴",
+                    singleLine = true,
+                    isError = name.length > 40,
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Next,
+                    ),
+                )
+                Spacer(Modifier.height(10.dp))
+                IosSegmentedControl(
+                    options = listOf(
+                        IncomeAdjustmentType.ALLOWANCE,
+                        IncomeAdjustmentType.DEDUCTION,
+                    ),
+                    selected = type,
+                    label = IncomeAdjustmentType::label,
+                    onSelect = { typeName = it.name },
+                    optionTag = { item -> "custom_income_type_${item.name}" },
+                )
+                Spacer(Modifier.height(10.dp))
+                LedgerTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it.take(16) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_income_rule_amount"),
+                    label = "金额",
+                    prefixText = "¥",
+                    placeholder = "",
+                    singleLine = true,
+                    isError = amountText.isNotBlank() &&
+                        (amountCents == null || amountCents <= 0),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done,
+                    ),
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "计入方式",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = IosSecondaryLabel,
+                )
+                Spacer(Modifier.height(7.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    CustomIncomeCadence.entries.forEach { option ->
+                        IosChoiceChip(
+                            label = option.label,
+                            selected = cadence == option,
+                            onClick = { cadenceName = option.name },
+                            modifier = Modifier.weight(1f),
+                            testTag = "custom_income_cadence_${option.name}",
+                            horizontalPadding = 4.dp,
+                            textStyle = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+                if (cadence == CustomIncomeCadence.ONE_TIME) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "生效工资周期",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = IosSecondaryLabel,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                targetCycleStart = shiftCycleStart(
+                                    targetCycleStart,
+                                    -1,
+                                )
+                            },
+                            modifier = Modifier.heightIn(
+                                min = WorkLedgerTokens.TouchTarget,
+                            ),
+                        ) {
+                            Text("上个月", color = IosBlue)
+                        }
+                        Text(
+                            text = targetCycleStart.toString(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("custom_income_rule_cycle"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = IosLabel,
+                            textAlign = TextAlign.Center,
+                        )
+                        TextButton(
+                            onClick = {
+                                targetCycleStart = shiftCycleStart(
+                                    targetCycleStart,
+                                    1,
+                                )
+                            },
+                            modifier = Modifier.heightIn(
+                                min = WorkLedgerTokens.TouchTarget,
+                            ),
+                        ) {
+                            Text("下个月", color = IosBlue)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(
+                            min = WorkLedgerTokens.TouchTarget,
+                        ),
+                    ) {
+                        Text("取消", color = IosSecondaryLabel)
+                    }
+                    IosPrimaryButton(
+                        label = "保存项目",
+                        enabled = canSave,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("custom_income_rule_save"),
+                        onClick = {
+                            val cents = amountCents ?: return@IosPrimaryButton
+                            keyboard?.hide()
+                            onConfirm(
+                                CustomIncomeRule(
+                                    id = initial?.id
+                                        ?: UUID.randomUUID().toString(),
+                                    name = name.trim(),
+                                    type = type,
+                                    amountCents = cents,
+                                    cadence = cadence,
+                                    targetCycleStart = targetCycleStart
+                                        .takeIf {
+                                            cadence ==
+                                                CustomIncomeCadence.ONE_TIME
+                                        },
+                                    enabled = initial?.enabled ?: true,
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun shiftCycleStart(start: LocalDate, months: Long): LocalDate {
+    val targetMonth = java.time.YearMonth.from(start).plusMonths(months)
+    return targetMonth.atDay(
+        start.dayOfMonth.coerceAtMost(targetMonth.lengthOfMonth()),
+    )
 }
 
 @Composable
@@ -1664,6 +2553,8 @@ fun WorkProfilesScreen(
     onCreate: (String, ShiftColorKey) -> Unit,
     onRename: (String, String) -> Unit,
     onDelete: (String) -> Unit,
+    onExportCurrent: () -> Unit = {},
+    onImportArchive: () -> Unit = {},
 ) {
     var showCreateSheet by remember { mutableStateOf(false) }
     var newName by remember(showCreateSheet) { mutableStateOf("") }
@@ -1705,7 +2596,10 @@ fun WorkProfilesScreen(
                         text = "i",
                         modifier = Modifier
                             .size(22.dp)
-                            .background(Color.White.copy(alpha = 0.72f), CircleShape),
+                            .background(
+                                ElevatedBackground.copy(alpha = 0.72f),
+                                CircleShape,
+                            ),
                         style = MaterialTheme.typography.labelMedium,
                         color = IosBlue,
                         textAlign = TextAlign.Center,
@@ -1716,6 +2610,66 @@ fun WorkProfilesScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = IosBlue,
                     )
+                }
+            }
+
+            Spacer(Modifier.height(WorkLedgerTokens.SectionGap))
+            IosSectionHeader(text = "工作数据")
+            IosGroup {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = WorkLedgerTokens.TouchTarget)
+                        .testTag("profile_export_current")
+                        .clickable(role = Role.Button, onClickLabel = "导出当前工作") {
+                            onExportCurrent()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "导出当前工作",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = IosLabel,
+                        )
+                        Text(
+                            text = "只包含这份工作的工时、设置和结算",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IosSecondaryLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text("JSON", style = MaterialTheme.typography.labelMedium, color = IosBlue)
+                }
+                IosDivider(startPadding = 16.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = WorkLedgerTokens.TouchTarget)
+                        .testTag("profile_import_archive")
+                        .clickable(role = Role.Button, onClickLabel = "导入工作档案") {
+                            onImportArchive()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "导入工作档案",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = IosLabel,
+                        )
+                        Text(
+                            text = "默认新建档案，不会覆盖现有工作",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IosSecondaryLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text("JSON", style = MaterialTheme.typography.labelMedium, color = IosBlue)
                 }
             }
 
@@ -1907,7 +2861,7 @@ fun WorkProfilesScreen(
                         .fillMaxWidth()
                         .testTag("profile_create_name"),
                     label = { Text("工作名称") },
-                    placeholder = { Text("例如：夜班兼职") },
+                    placeholder = { Text("夜班兼职") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     shape = RoundedCornerShape(WorkLedgerTokens.InnerRadius),
@@ -2001,6 +2955,170 @@ fun WorkProfilesScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProfileArchiveImportSheet(
+    preview: ProfileArchiveImportPreview,
+    miuixEnabled: Boolean = false,
+    onDismiss: () -> Unit,
+    onConfirm: (ProfileArchiveImportMode) -> Unit,
+) {
+    var mode by remember {
+        mutableStateOf(ProfileArchiveImportMode.NEW_PROFILE)
+    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    MiuixExperimentRoot(enabled = miuixEnabled) {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = ElevatedBackground,
+            contentColor = IosLabel,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_archive_import_sheet")
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 18.dp),
+            ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "导入工作档案",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = IosLabel,
+                    )
+                    Text(
+                        text = "${preview.archive.profile.name} · ${preview.recordCount} 条记录",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IosSecondaryLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = WorkLedgerTokens.TouchTarget),
+                ) {
+                    Text("取消", color = IosSecondaryLabel)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            ProfileArchiveModeRow(
+                title = "新建工作档案",
+                detail = "保留现有数据，导入后自动切换",
+                testTag = "profile_archive_mode_new",
+                selected = mode == ProfileArchiveImportMode.NEW_PROFILE,
+                onClick = { mode = ProfileArchiveImportMode.NEW_PROFILE },
+            )
+            Spacer(Modifier.height(8.dp))
+            ProfileArchiveModeRow(
+                title = "替换当前工作",
+                detail = "只替换 ${preview.targetProfileName}，先创建安全点",
+                testTag = "profile_archive_mode_replace",
+                selected = mode == ProfileArchiveImportMode.REPLACE_CURRENT,
+                onClick = { mode = ProfileArchiveImportMode.REPLACE_CURRENT },
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "日历与节假日采用非覆盖合并，冲突项会保留本机设置",
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(16.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = WorkLedgerTokens.TouchTarget)
+                    .testTag("profile_archive_import_confirm")
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "确认导入工作档案",
+                    ) { onConfirm(mode) },
+                shape = RoundedCornerShape(WorkLedgerTokens.CardRadius),
+                color = IosBlueSoft,
+            ) {
+                Text(
+                    text = if (mode == ProfileArchiveImportMode.NEW_PROFILE) {
+                        "新建并导入"
+                    } else {
+                        "确认替换当前工作"
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = IosBlue,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            if (preview.mergePreview.overridesSkipped > 0 || preview.mergePreview.holidaysSkipped > 0) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "将跳过 ${preview.mergePreview.overridesSkipped} 个日期冲突和 ${preview.mergePreview.holidaysSkipped} 个节假日冲突",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileArchiveModeRow(
+    title: String,
+    detail: String,
+    testTag: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+            .clip(RoundedCornerShape(WorkLedgerTokens.InnerRadius))
+            .background(if (selected) IosBlueSoft else IosFill)
+            .clickable(
+                role = Role.RadioButton,
+                onClick = onClick,
+            ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (selected) "●" else "○",
+                style = MaterialTheme.typography.titleMedium,
+                color = if (selected) IosBlue else IosSecondaryLabel,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = IosLabel,
+                )
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ProfileNameDialog(
     title: String,
@@ -2016,7 +3134,7 @@ private fun ProfileNameDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 28.dp),
             shape = RoundedCornerShape(16.dp),
-            color = Color(0xFFF9F9F9),
+            color = ElevatedBackground,
             contentColor = IosLabel,
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
@@ -2052,6 +3170,39 @@ private fun ProfileNameDialog(
         }
     }
 }
+
+@Composable
+private fun WeeklyPayPreviewRow(
+    label: String,
+    value: String,
+    tag: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = IosSecondaryLabel,
+        )
+        Text(
+            text = value,
+            modifier = Modifier.testTag(tag),
+            style = MaterialTheme.typography.bodyMedium,
+            color = IosLabel,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private fun weekStartsOnLabel(dayOfWeek: DayOfWeek): String =
+    weekdayOptions.firstOrNull { it.first == dayOfWeek }?.second?.let { "周$it" }
+        ?: "周一"
 
 private fun profileColors(key: ShiftColorKey): Pair<Color, Color> = when (key) {
     ShiftColorKey.BLUE -> IosBlueSoft to IosBlue

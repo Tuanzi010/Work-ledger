@@ -1,7 +1,6 @@
 package com.workledger.app.domain
 
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
@@ -19,7 +18,7 @@ data class ReminderOccurrence(
 /**
  * 本地提醒只负责在合适的时间提示，不修改记录、不访问网络。
  *
- * 所有时间都按设备当前时区计算。月末提醒固定为最后一天 18:00，
+ * 所有时间都按设备当前时区计算。工资周期结束提醒固定为结束日 18:00，
  * 备份提醒从启用当天起按设定间隔重复，并在 10:00 提示。
  */
 object ReminderPlanner {
@@ -70,17 +69,23 @@ object ReminderPlanner {
         now: ZonedDateTime,
     ): ZonedDateTime? {
         if (!settings.monthEndReminderEnabled) return null
-        var month = YearMonth.from(now)
-        repeat(2) {
-            val candidate = atMinute(
-                date = month.atEndOfMonth(),
-                minuteOfDay = MONTH_END_MINUTE_OF_DAY,
-                now = now,
-            )
-            if (candidate.isAfter(now)) return candidate
-            month = month.plusMonths(1)
+        val currentCycle = settings.payCycleContaining(now.toLocalDate())
+        val currentCandidate = atMinute(
+            date = currentCycle.end,
+            minuteOfDay = MONTH_END_MINUTE_OF_DAY,
+            now = now,
+        )
+        if (currentCandidate.isAfter(now)) {
+            return currentCandidate
         }
-        return null
+        val nextCycle = settings.payCycleContaining(
+            currentCycle.end.plusDays(1),
+        )
+        return atMinute(
+            date = nextCycle.end,
+            minuteOfDay = MONTH_END_MINUTE_OF_DAY,
+            now = now,
+        )
     }
 
     fun nextBackup(

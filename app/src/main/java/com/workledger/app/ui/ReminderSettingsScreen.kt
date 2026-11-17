@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.workledger.app.domain.ReminderPlanner
 import com.workledger.app.domain.UserSettings
 import com.workledger.app.domain.WidgetSnapshot
 import com.workledger.app.domain.WorkLedgerMath
@@ -58,6 +59,7 @@ import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
 import com.workledger.app.ui.theme.WorkLedgerTokens
 import java.time.LocalDate
+import java.time.ZonedDateTime
 
 @Composable
 fun ReminderSettingsScreen(
@@ -66,6 +68,7 @@ fun ReminderSettingsScreen(
     widgetSnapshot: WidgetSnapshot,
     notificationsEnabled: Boolean,
     onRequestNotifications: () -> Unit,
+    onSendTestNotification: () -> Unit,
     onBack: () -> Unit,
     onSave: (UserSettings) -> Unit,
 ) {
@@ -105,6 +108,23 @@ fun ReminderSettingsScreen(
             else -> backupAnchorEpochDay
         },
     )
+    val cycleEndSubtitle = remember(
+        updated.monthEndReminderEnabled,
+        updated.payCycleStartDay,
+        updated.payCycleEndDay,
+        today,
+    ) {
+        if (!updated.monthEndReminderEnabled) {
+            "已关闭"
+        } else {
+            ReminderPlanner.nextMonthEnd(updated, ZonedDateTime.now())?.let { next ->
+                "下次 ${next.monthValue}月${next.dayOfMonth}日 " +
+                    WorkLedgerMath.formatMinuteOfDay(
+                        ReminderPlanner.MONTH_END_MINUTE_OF_DAY,
+                    )
+            } ?: "已关闭"
+        }
+    }
 
     MiuixExperimentRoot(enabled = settings.miuixExperimentalEnabled) {
         SettingsSubpage(
@@ -169,6 +189,29 @@ fun ReminderSettingsScreen(
                     }
                 }
             }
+            if (notificationsEnabled) {
+                IosDivider(startPadding = 62.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reminder_test_notification")
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "发送测试提醒",
+                            onClick = onSendTestNotification,
+                        )
+                        .padding(start = 62.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "发送测试提醒",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = IosBlue,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("›", color = IosTertiaryLabel)
+                }
+            }
         }
 
         Spacer(Modifier.height(WorkLedgerTokens.SectionGap))
@@ -225,8 +268,8 @@ fun ReminderSettingsScreen(
             }
             IosDivider(startPadding = 16.dp)
             ReminderSwitchRow(
-                title = "月末提醒",
-                subtitle = "月末 18:00 检查工时与收入",
+                title = "工资周期结束提醒",
+                subtitle = cycleEndSubtitle,
                 checked = monthEndEnabled,
                 onCheckedChange = { monthEndEnabled = it },
                 testTag = "reminder_month_end_toggle",

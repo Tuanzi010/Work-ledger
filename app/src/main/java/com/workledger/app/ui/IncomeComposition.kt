@@ -33,13 +33,15 @@ fun incomeComposition(income: IncomeSummary): IncomeComposition {
         ).coerceAtLeast(0L)
     val overtime = (
         income.workdayOvertimePayCents +
-            income.offdayOvertimePayCents
+            income.offdayOvertimePayCents +
+            income.holidayOvertimePayCents
         ).coerceAtLeast(0L)
     val allowance = (
         income.fixedAllowanceCents +
             income.attendanceBonusCents +
             income.mealAllowanceCents +
-            income.transportAllowanceCents
+            income.transportAllowanceCents +
+            income.customAllowanceCents
         ).coerceAtLeast(0L)
     val oneTime = (
         income.oneTimeBonusCents +
@@ -54,6 +56,7 @@ fun incomeComposition(income: IncomeSummary): IncomeComposition {
     ).filter { it.amountCents > 0 }
     val deductions = (
         income.deductionCents +
+            income.customDeductionCents +
             income.oneTimeDeductionCents
         ).coerceAtLeast(0L)
     return IncomeComposition(segments = segments, deductionCents = deductions)

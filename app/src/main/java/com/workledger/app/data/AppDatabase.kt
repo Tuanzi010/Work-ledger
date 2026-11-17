@@ -16,8 +16,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HolidayEntryEntity::class,
         WorkProfileEntity::class,
         IncomeAdjustmentEntity::class,
+        CycleCloseoutEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -27,6 +28,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun holidayEntryDao(): HolidayEntryDao
     abstract fun workProfileDao(): WorkProfileDao
     abstract fun incomeAdjustmentDao(): IncomeAdjustmentDao
+    abstract fun cycleCloseoutDao(): CycleCloseoutDao
 
     companion object {
         @Volatile
@@ -45,6 +47,7 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
+                        MIGRATION_6_7,
                     )
                     .addCallback(SEED_CALLBACK)
                     .build()
@@ -277,6 +280,39 @@ abstract class AppDatabase : RoomDatabase() {
                     "CREATE INDEX IF NOT EXISTS " +
                         "index_income_adjustments_profileId_cycleStart " +
                         "ON income_adjustments(profileId, cycleStart)",
+                )
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS cycle_closeouts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        profileId TEXT NOT NULL,
+                        cycleStart TEXT NOT NULL,
+                        cycleEnd TEXT NOT NULL,
+                        version INTEGER NOT NULL,
+                        expectedPayCents INTEGER NOT NULL,
+                        actualPayCents INTEGER,
+                        paidDate TEXT,
+                        note TEXT NOT NULL,
+                        linesJson TEXT NOT NULL,
+                        checkItemsJson TEXT NOT NULL,
+                        sourceHashesJson TEXT NOT NULL,
+                        fingerprint TEXT NOT NULL,
+                        engineVersion INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        closedAt INTEGER NOT NULL,
+                        reopenedAt INTEGER
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                        "index_cycle_closeouts_profile_cycle_version " +
+                        "ON cycle_closeouts(profileId, cycleStart, version)",
                 )
             }
         }

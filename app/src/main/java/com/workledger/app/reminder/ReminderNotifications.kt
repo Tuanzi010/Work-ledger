@@ -13,6 +13,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.workledger.app.MainActivity
 import com.workledger.app.R
+import com.workledger.app.domain.ReminderAction
+import com.workledger.app.domain.ReminderActionPlanner
+import com.workledger.app.domain.ReminderActionType
 import com.workledger.app.domain.ReminderKind
 import com.workledger.app.domain.UserSettings
 
@@ -26,7 +29,7 @@ object ReminderNotifications {
             "工时提醒",
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "下班记录、月末检查与本地备份提醒"
+            description = "下班记录、工资周期核对与本地备份提醒"
         }
         manager.createNotificationChannel(channel)
     }
@@ -37,57 +40,135 @@ object ReminderNotifications {
         ReminderKind.BACKUP -> settings.backupReminderEnabled
     }
 
-    fun show(context: Context, kind: ReminderKind) {
+    fun show(
+        context: Context,
+        kind: ReminderKind,
+        test: Boolean = false,
+    ): Boolean {
         ensureChannel(context)
         val manager = NotificationManagerCompat.from(context)
-        if (!manager.areNotificationsEnabled()) return
+        if (!manager.areNotificationsEnabled()) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
-        val content = when (kind) {
-            ReminderKind.END_OF_DAY ->
-                "今天做了多久？现在记一笔，月底统计会更准确"
+        val content = if (test) {
+            "这是一条本地测试提醒，点“去记一笔”可以直接打开今天的记录面板"
+        } else {
+            when (kind) {
+                ReminderKind.END_OF_DAY ->
+                    "今天做了多久？现在记一笔，月底统计会更准确"
 
-            ReminderKind.MONTH_END ->
-                "本月最后一天，检查工时、请假和一次性收入是否都已记录"
+                ReminderKind.MONTH_END ->
+                    "核对本工资周期的工时、请假和一次性收入后生成结算"
 
-            ReminderKind.BACKUP ->
-                "数据只在本机，建议导出一份完整 JSON 备份并放到安全位置"
+                ReminderKind.BACKUP ->
+                    "数据只在本机，建议导出一份完整 JSON 备份并放到安全位置"
+            }
         }
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (test) "测试 · ${title(kind)}" else title(kind))
+            .setContentText(content)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(content))
+            .setContentIntent(openAppIntent(context, kind, test))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        ReminderActionPlanner.actions(kind).forEachIndexed { index, action ->
+            builder.addAction(
+                R.drawable.ic_notification,
+                action.label,
+                actionIntent(context, kind, action, index, test),
+            )
+        }
+        try {
+            manager.notify(NOTIFICATION_ID_BASE + kind.ordinal, builder.build())
+            return true
+        } catch (_: SecurityException) {
+            // 权限可能在检查之后被撤销，忽略本次提醒即可。
+            return false
+        }
+    }
+
+    private fun openAppIntent(
+        context: Context,
+        kind: ReminderKind,
+        test: Boolean,
+    ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        val contentIntent = PendingIntent.getActivity(
+        return PendingIntent.getActivity(
             context,
-            REQUEST_CODE_BASE + kind.ordinal,
+            REQUEST_CODE_BASE + kind.ordinal + if (test) TEST_REQUEST_OFFSET else 0,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title(kind))
-            .setContentText(content)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(content))
-            .setContentIntent(contentIntent)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
-        try {
-            manager.notify(NOTIFICATION_ID_BASE + kind.ordinal, notification)
-        } catch (_: SecurityException) {
-            // 权限可能在检查之后被撤销，忽略本次提醒即可。
+    }
+
+    private fun actionIntent(
+        context: Context,
+        kind: ReminderKind,
+        action: ReminderAction,
+        index: Int,
+        test: Boolean,
+    ): PendingIntent {
+        val base = ACTION_REQUEST_CODE_BASE + kind.ordinal * 10 + index +
+            if (test) TEST_REQUEST_OFFSET else 0
+        return when (action.type) {
+            ReminderActionType.QUICK_RECORD,
+            ReminderActionType.OPEN_STATISTICS,
+            ReminderActionType.OPEN_SETTINGS -> {
+                val destination = when (action.type) {
+                    ReminderActionType.OPEN_STATISTICS -> MainActivity.DESTINATION_STATISTICS
+                    ReminderActionType.OPEN_SETTINGS -> MainActivity.DESTINATION_SETTINGS
+                    else -> null
+                }
+                val intent = Intent(context, MainActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                    )
+                    if (action.type == ReminderActionType.QUICK_RECORD) {
+                        putExtra(MainActivity.EXTRA_QUICK_RECORD, true)
+                    }
+                    if (destination != null) {
+                        putExtra(MainActivity.EXTRA_DESTINATION, destination)
+                    }
+                }
+                PendingIntent.getActivity(
+                    context,
+                    base,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            }
+
+            ReminderActionType.SNOOZE -> {
+                val intent = Intent(context, ReminderReceiver::class.java)
+                    .setAction(ReminderScheduler.ACTION_SNOOZE)
+                    .putExtra(ReminderScheduler.EXTRA_KIND, kind.name)
+                PendingIntent.getBroadcast(
+                    context,
+                    base,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            }
         }
     }
 
     private fun title(kind: ReminderKind): String = when (kind) {
         ReminderKind.END_OF_DAY -> "下班了，记一下今天的工时"
-        ReminderKind.MONTH_END -> "本月最后一天，检查一下工时"
+        ReminderKind.MONTH_END -> "本工资周期今天结束，去核对并结算"
         ReminderKind.BACKUP -> "该做一次本地备份了"
     }
 
     private const val NOTIFICATION_ID_BASE = 4300
     private const val REQUEST_CODE_BASE = 4400
+    private const val ACTION_REQUEST_CODE_BASE = 4500
+    private const val TEST_REQUEST_OFFSET = 100
 }

@@ -42,18 +42,27 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.workledger.app.ui.theme.ElevatedBackground
 import com.workledger.app.ui.theme.IosBlue
+import com.workledger.app.ui.theme.IosBlueSoft
 import com.workledger.app.ui.theme.IosFill
+import com.workledger.app.ui.theme.IosGreen
+import com.workledger.app.ui.theme.IosGreenSoft
 import com.workledger.app.ui.theme.IosLabel
 import com.workledger.app.ui.theme.IosRed
 import com.workledger.app.ui.theme.IosSecondaryLabel
+import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
+import com.workledger.app.ui.theme.LocalLedgerDarkTheme
+import com.workledger.app.ui.theme.SystemBackground
 import com.workledger.app.ui.theme.WorkLedgerTokens
 import top.yukonga.miuix.kmp.basic.Checkbox as MiuixCheckbox
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.darkColorScheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 val LocalMiuixExperimentEnabled = staticCompositionLocalOf { false }
 
@@ -68,7 +77,43 @@ fun MiuixExperimentRoot(
 ) {
     CompositionLocalProvider(LocalMiuixExperimentEnabled provides enabled) {
         if (enabled) {
-            MiuixTheme { content() }
+            val dark = LocalLedgerDarkTheme.current
+            val colors = if (dark) {
+                darkColorScheme(
+                    primary = IosBlue,
+                    primaryContainer = IosBlueSoft,
+                    secondary = IosGreen,
+                    secondaryContainer = IosGreenSoft,
+                    background = SystemBackground,
+                    onBackground = IosLabel,
+                    surface = ElevatedBackground,
+                    onSurface = IosLabel,
+                    surfaceVariant = IosFill,
+                    onSurfaceSecondary = IosSecondaryLabel,
+                    onSurfaceVariantSummary = IosSecondaryLabel,
+                    onSurfaceVariantActions = IosBlue,
+                    outline = IosSeparator,
+                    dividerLine = IosSeparator,
+                )
+            } else {
+                lightColorScheme(
+                    primary = IosBlue,
+                    primaryContainer = IosBlueSoft,
+                    secondary = IosGreen,
+                    secondaryContainer = IosGreenSoft,
+                    background = SystemBackground,
+                    onBackground = IosLabel,
+                    surface = ElevatedBackground,
+                    onSurface = IosLabel,
+                    surfaceVariant = IosFill,
+                    onSurfaceSecondary = IosSecondaryLabel,
+                    onSurfaceVariantSummary = IosSecondaryLabel,
+                    onSurfaceVariantActions = IosBlue,
+                    outline = IosSeparator,
+                    dividerLine = IosSeparator,
+                )
+            }
+            MiuixTheme(colors = colors) { content() }
         } else {
             content()
         }
@@ -84,7 +129,7 @@ fun LedgerSwitch(
 ) {
     if (LocalMiuixExperimentEnabled.current) {
         MiuixSwitch(
-            modifier = modifier,
+            modifier = modifier.heightIn(min = WorkLedgerTokens.TouchTarget),
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,

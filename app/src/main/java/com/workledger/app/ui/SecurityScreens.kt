@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -30,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.workledger.app.domain.AppLockCodec
 import com.workledger.app.domain.AppLockConfig
+import com.workledger.app.domain.AppLockDelay
 import com.workledger.app.domain.AppLockMethod
 import com.workledger.app.ui.theme.ElevatedBackground
 import com.workledger.app.ui.theme.IosBlue
@@ -67,6 +70,7 @@ import com.workledger.app.ui.theme.IosRedSoft
 import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosTertiaryLabel
 import com.workledger.app.ui.theme.SystemBackground
+import kotlinx.coroutines.launch
 
 @Composable
 fun SecuritySettingsScreen(
@@ -79,6 +83,9 @@ fun SecuritySettingsScreen(
     onEnableLock: () -> Unit,
     onDisableLock: () -> Unit,
     onBiometricChange: (Boolean) -> Unit,
+    onAutoLockDelayChange: (AppLockDelay) -> Unit,
+    onHideInRecentsChange: (Boolean) -> Unit,
+    onRegenerateRecoveryCode: () -> Unit,
     onLockNow: () -> Unit,
 ) {
     var showPinDialog by rememberSaveable { mutableStateOf(false) }
@@ -197,6 +204,57 @@ fun SecuritySettingsScreen(
                 }
 
                 Spacer(Modifier.height(20.dp))
+                IosSectionHeader(text = "锁定与隐私")
+                IosGroup {
+                    Column(
+                        modifier = Modifier.padding(
+                            start = 14.dp,
+                            top = 13.dp,
+                            end = 14.dp,
+                            bottom = 12.dp,
+                        ),
+                    ) {
+                        Text(
+                            text = "离开后重新锁定",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = IosLabel,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (config.autoLockDelay == AppLockDelay.IMMEDIATE) {
+                                "切到后台后立即回到解锁页"
+                            } else {
+                                "短暂切回应用时保持解锁，超时后重新验证"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IosSecondaryLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        IosSegmentedControl(
+                            options = AppLockDelay.entries,
+                            selected = config.autoLockDelay,
+                            label = AppLockDelay::label,
+                            onSelect = onAutoLockDelayChange,
+                            modifier = Modifier.testTag("app_lock_delay_control"),
+                            optionTag = { delay ->
+                                "app_lock_delay_${delay.name.lowercase()}"
+                            },
+                        )
+                    }
+                    IosDivider(startPadding = 14.dp)
+                    ToggleRow(
+                        symbol = "隐",
+                        title = "隐藏最近任务预览",
+                        subtitle = "系统多任务与截屏时不显示工时内容",
+                        checked = config.hideInRecents,
+                        testTag = "app_lock_hide_recents_toggle",
+                        onCheckedChange = onHideInRecentsChange,
+                    )
+                }
+
+                Spacer(Modifier.height(20.dp))
                 IosSectionHeader(text = "生物识别")
                 IosGroup {
                     ToggleRow(
@@ -220,6 +278,14 @@ fun SecuritySettingsScreen(
 
                 Spacer(Modifier.height(20.dp))
                 IosGroup {
+                    ActionRow(
+                        symbol = "码",
+                        title = "生成新的恢复码",
+                        subtitle = "旧恢复码立即失效，新码只显示一次",
+                        testTag = "app_lock_recovery_regenerate",
+                        onClick = onRegenerateRecoveryCode,
+                    )
+                    IosDivider(startPadding = 58.dp)
                     ActionRow(
                         symbol = "锁",
                         title = "立即锁定",
@@ -246,7 +312,7 @@ fun SecuritySettingsScreen(
             IosSectionHeader(text = "说明")
             IosGroup {
                 Text(
-                    text = "应用锁仅存本机，忘记凭据需清除应用数据",
+                    text = "恢复码只存加盐哈希且不写入备份；忘记 PIN 或图案时可一次性重置",
                     modifier = Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = IosSecondaryLabel,
@@ -311,10 +377,20 @@ fun AppLockScreen(
     onSubmitPattern: (String) -> Unit,
     onUseBiometric: () -> Unit,
     modifier: Modifier = Modifier,
+    recoveryAvailable: Boolean = false,
+    onVerifyRecoveryCode: suspend (String) -> Boolean = { false },
+    onResetPinWithRecovery: suspend (String, String) -> String? = { _, _ -> null },
+    onRecovered: (String) -> Unit = {},
 ) {
     var pin by rememberSaveable { mutableStateOf("") }
     var patternPoints by remember { mutableStateOf(emptyList<Int>()) }
     var patternError by remember { mutableStateOf<String?>(null) }
+    var showRecoveryEntry by rememberSaveable { mutableStateOf(false) }
+    var verifiedRecoveryCode by remember { mutableStateOf<String?>(null) }
+    var showRecoveryPin by rememberSaveable { mutableStateOf(false) }
+    var recoveryError by remember { mutableStateOf<String?>(null) }
+    var recoveryResetError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val canSubmitPin = AppLockCodec.isValidPin(pin)
@@ -473,6 +549,24 @@ fun AppLockScreen(
                     )
                 }
             }
+            if (recoveryAvailable) {
+                TextButton(
+                    onClick = {
+                        recoveryError = null
+                        showRecoveryEntry = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("lock_recovery_button"),
+                ) {
+                    Text(
+                        text = "使用恢复码",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = IosSecondaryLabel,
+                    )
+                }
+            }
             Spacer(Modifier.height(20.dp))
             Text(
                 text = "记一笔 · 本地优先",
@@ -481,6 +575,55 @@ fun AppLockScreen(
             )
         }
     }
+
+    if (showRecoveryEntry) {
+        RecoveryCodeEntryDialog(
+            errorMessage = recoveryError,
+            onDismiss = {
+                showRecoveryEntry = false
+                recoveryError = null
+            },
+            onConfirm = { code ->
+                scope.launch {
+                    if (onVerifyRecoveryCode(code)) {
+                        verifiedRecoveryCode =
+                            AppLockCodec.normalizeRecoveryCode(code)
+                        recoveryError = null
+                        showRecoveryEntry = false
+                        showRecoveryPin = true
+                    } else {
+                        recoveryError = "恢复码不正确，请检查后重试"
+                    }
+                }
+            },
+        )
+    }
+
+    if (showRecoveryPin) {
+        PinSetupDialog(
+            title = "用恢复码设置新 PIN",
+            externalError = recoveryResetError,
+            onDismiss = {
+                showRecoveryPin = false
+                verifiedRecoveryCode = null
+                recoveryResetError = null
+            },
+            onConfirm = { newPin ->
+                val recovery = verifiedRecoveryCode ?: return@PinSetupDialog
+                scope.launch {
+                    val newRecovery = onResetPinWithRecovery(recovery, newPin)
+                    if (newRecovery != null) {
+                        showRecoveryPin = false
+                        verifiedRecoveryCode = null
+                        recoveryResetError = null
+                        onRecovered(newRecovery)
+                    } else {
+                        recoveryResetError = "恢复码已失效，请重新验证"
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -488,6 +631,7 @@ fun PinSetupDialog(
     title: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    externalError: String? = null,
 ) {
     var pin by rememberSaveable { mutableStateOf("") }
     var confirmation by rememberSaveable { mutableStateOf("") }
@@ -523,7 +667,7 @@ fun PinSetupDialog(
                     color = IosLabel,
                 )
                 Text(
-                    text = "PIN 只保存加盐哈希，忘记后无法找回",
+                    text = "PIN 只保存加盐哈希；忘记时可用一次性恢复码重置",
                     style = MaterialTheme.typography.bodySmall,
                     color = IosSecondaryLabel,
                 )
@@ -560,8 +704,8 @@ fun PinSetupDialog(
                         keyboardType = KeyboardType.NumberPassword,
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    isError = error != null,
-                    supportingText = error?.let { message ->
+                    isError = error != null || externalError != null,
+                    supportingText = (error ?: externalError)?.let { message ->
                         { Text(message, color = IosRed) }
                     },
                 )
@@ -582,6 +726,152 @@ fun PinSetupDialog(
                             .testTag("pin_dialog_save"),
                     ) {
                         Text("保存", color = IosBlue)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RecoveryCodeDialog(
+    code: String,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        androidx.compose.material3.Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("recovery_code_dialog"),
+            shape = RoundedCornerShape(20.dp),
+            color = ElevatedBackground,
+            contentColor = IosLabel,
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "保存应用恢复码",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = IosLabel,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "忘记 PIN 或图案时可使用此码重置并解锁。它只显示这一次，不会写入备份",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                    textAlign = TextAlign.Center,
+                )
+                SelectionContainer {
+                    Text(
+                        text = AppLockCodec.formatRecoveryCode(code),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(IosBlueSoft, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 18.dp)
+                            .testTag("recovery_code_value"),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = IosBlue,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Text(
+                    text = "生成新恢复码后，旧码立即失效",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IosOrange,
+                    textAlign = TextAlign.Center,
+                )
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("recovery_code_saved"),
+                ) {
+                    Text("我已妥善保存", color = IosBlue)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecoveryCodeEntryDialog(
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var code by rememberSaveable { mutableStateOf("") }
+    Dialog(onDismissRequest = onDismiss) {
+        androidx.compose.material3.Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = ElevatedBackground,
+            contentColor = IosLabel,
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "使用恢复码",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = IosLabel,
+                )
+                Text(
+                    text = "输入之前保存的 12 位恢复码，验证后可设置新的 PIN",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                )
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { value ->
+                        code = value.uppercase()
+                            .filter { it.isLetterOrDigit() || it == '-' }
+                            .take(14)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("recovery_code_input"),
+                    label = { Text("恢复码") },
+                    placeholder = { Text("ABCD-EFGH-JKLM") },
+                    singleLine = true,
+                    isError = errorMessage != null,
+                    supportingText = errorMessage?.let { message ->
+                        { Text(message, color = IosRed) }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("取消", color = IosSecondaryLabel)
+                    }
+                    TextButton(
+                        onClick = {
+                            if (AppLockCodec.isValidRecoveryCode(code)) {
+                                onConfirm(code)
+                            }
+                        },
+                        enabled = AppLockCodec.isValidRecoveryCode(code),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("recovery_code_confirm"),
+                    ) {
+                        Text("继续", color = IosBlue)
                     }
                 }
             }

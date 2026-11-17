@@ -13,12 +13,16 @@ import kotlinx.coroutines.launch
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ReminderScheduler.ACTION_REMINDER) return
         val kind = intent.getStringExtra(ReminderScheduler.EXTRA_KIND)
             ?.let { stored ->
                 ReminderKind.entries.firstOrNull { it.name == stored }
             }
             ?: return
+        if (intent.action == ReminderScheduler.ACTION_SNOOZE) {
+            ReminderScheduler(context).scheduleSnooze(kind)
+            return
+        }
+        if (intent.action != ReminderScheduler.ACTION_REMINDER) return
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             try {

@@ -59,27 +59,37 @@ fun DayDetailSheet(
     date: LocalDate,
     record: WorkDay,
     settings: UserSettings,
+    holidayPayMultiplierBp: Int? =
+        settings.holidayPay.effectiveMultiplier(date),
+    scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
     isToday: Boolean,
     allowEdit: Boolean = true,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cycle = settings.payCycleContaining(date)
+    val scheduledWorkday = scheduledWorkdayOverrides[date]
+        ?: (date.dayOfWeek in settings.workdays)
+    val plannedDays = WorkLedgerMath.plannedDays(
+        start = cycle.start,
+        end = cycle.end,
+        workdays = settings.workdays,
+        scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+    )
     val overtime = WorkLedgerMath.effectiveOvertimeMinutes(
         day = record,
         standardMinutes = settings.standardMinutes,
         workdays = settings.workdays,
+        isScheduledWorkday = scheduledWorkday,
     )
     val regular = (record.totalMinutes - overtime).coerceAtLeast(0)
     val income = WorkLedgerMath.calculateDayIncomeForSettings(
         day = record,
         settings = settings,
-    )
-    val cycle = settings.payCycleContaining(date)
-    val plannedDays = WorkLedgerMath.plannedDays(
-        start = cycle.start,
-        end = cycle.end,
-        workdays = settings.workdays,
+        plannedDayCount = plannedDays,
+        holidayPayMultiplierBp = holidayPayMultiplierBp,
+        isScheduledWorkday = scheduledWorkday,
     )
     val effectiveHourlyRate = WorkLedgerMath.derivedHourlyRateCents(
         settings = settings,
@@ -297,7 +307,7 @@ private fun DayIncomeCard(
         }
         if (income.regularMinutes > 0) {
             if (isNotEmpty()) append(" + ")
-            append(if (settings.incomeMode == IncomeMode.MONTHLY) "基本 " else "正常 ")
+            append(if (settings.incomeMode != IncomeMode.HOURLY) "基本 " else "正常 ")
             append(WorkLedgerMath.formatHoursWithUnit(income.regularMinutes))
             if (settings.incomeMode == IncomeMode.HOURLY) {
                 append(" × ¥")
@@ -306,15 +316,24 @@ private fun DayIncomeCard(
         }
         if (income.overtimeMinutes > 0) {
             if (isNotEmpty()) append(" + ")
-            if (income.regularMinutes == 0) {
+            if (income.holidayPay) {
+                append("法定节假日 ")
+            } else if (income.regularMinutes == 0) {
                 append("休息日 ")
             } else {
                 append("加班 ")
             }
             append(WorkLedgerMath.formatHoursWithUnit(income.overtimeMinutes))
-            append(" × ")
-            append(WorkLedgerMath.formatMultiplier(income.overtimeMultiplierBp))
-            if (settings.incomeMode == IncomeMode.MONTHLY) {
+            val fixedRate = income.overtimeHourlyRateCents
+            if (fixedRate != null) {
+                append(" × ¥")
+                append(WorkLedgerMath.formatHourlyRate(fixedRate))
+                append("/小时")
+            } else {
+                append(" × ")
+                append(WorkLedgerMath.formatMultiplier(income.overtimeMultiplierBp))
+            }
+            if (settings.incomeMode != IncomeMode.HOURLY && fixedRate == null) {
                 append("（折算 ¥")
                 append(WorkLedgerMath.formatHourlyRate(effectiveHourlyRateCents))
                 append("/h）")
@@ -347,8 +366,8 @@ private fun DayIncomeCard(
                 )
             }
             Text(
-                text = if (settings.incomeMode == IncomeMode.MONTHLY) {
-                    "月薪折算 ¥${WorkLedgerMath.formatHourlyRate(
+                text = if (settings.incomeMode != IncomeMode.HOURLY) {
+                    "${settings.incomeMode.label}折算 ¥${WorkLedgerMath.formatHourlyRate(
                         effectiveHourlyRateCents,
                     )}/h"
                 } else {

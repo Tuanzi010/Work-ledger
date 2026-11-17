@@ -1,6 +1,8 @@
 package com.workledger.app
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.graphics.Canvas
 import com.workledger.app.data.AppLockRepository
 import com.workledger.app.domain.HolidayCatalog
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -27,6 +30,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
@@ -43,6 +47,7 @@ import java.io.FileOutputStream
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.system.measureNanoTime
 import kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
@@ -75,6 +80,56 @@ class MainActivitySmokeTest {
         completeOnboarding()
 
         waitForTag("record_screen")
+
+        // v1.1.8: static shortcuts resolve today/yesterday from the current
+        // local date, protect an open draft, and can open statistics directly.
+        deliverShortcut(MainActivity.ACTION_SHORTCUT_TODAY)
+        waitForTag("day_editor_sheet")
+        composeRule.onNodeWithTag("day_editor_title").assertTextEquals("10月30日")
+        captureSheet("ledger-v118-shortcut-today.png")
+
+        deliverShortcut(MainActivity.ACTION_SHORTCUT_YESTERDAY)
+        waitForText("当前记录尚未保存", substring = true)
+        composeRule.onNodeWithTag("day_editor_title").assertTextEquals("10月30日")
+        composeRule.onNodeWithTag("day_editor_close").performClick()
+        waitForTagGone("day_editor_sheet")
+        waitForTextGone("当前记录尚未保存", substring = true)
+
+        deliverShortcut(MainActivity.ACTION_SHORTCUT_YESTERDAY)
+        waitForTag("day_editor_sheet")
+        composeRule.onNodeWithTag("day_editor_title").assertTextEquals("10月29日")
+        composeRule.onNodeWithTag("day_editor_close").performClick()
+        waitForTagGone("day_editor_sheet")
+
+        val shortcutStatisticsNanos = measureNanoTime {
+            deliverShortcut(MainActivity.ACTION_SHORTCUT_STATISTICS)
+            waitForTag("statistics_screen")
+        }
+        printUiMedianMetric("shortcut_launch_to_statistics_ms", listOf(shortcutStatisticsNanos))
+        composeRule.onNodeWithTag("tab_stats").assertIsSelected()
+        captureActivity("ledger-v118-shortcut-statistics.png")
+
+        val statisticsScrollSamples = List(3) {
+            measureNanoTime {
+                composeRule.onNodeWithTag("statistics_scroll").performTouchInput { swipeUp() }
+                composeRule.waitForIdle()
+            }
+        }
+        printUiMedianMetric("statistics_scroll_swipe_ms", statisticsScrollSamples)
+
+        val pageSwitchSamples = List(3) {
+            composeRule.onNodeWithTag("tab_record").performClick()
+            waitForTag("record_screen")
+            measureNanoTime {
+                composeRule.onNodeWithTag("tab_stats").performClick()
+                waitForTag("statistics_screen")
+            }
+        }
+        printUiMedianMetric("page_switch_record_to_statistics_ms", pageSwitchSamples)
+
+        composeRule.onNodeWithTag("tab_record").performClick()
+        waitForTag("record_screen")
+
         composeRule.onNodeWithTag("record_top_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_record").assertIsSelected()
         composeRule.onNodeWithTag("tab_record").assertIsDisplayed()
@@ -112,6 +167,15 @@ class MainActivitySmokeTest {
         waitForTag("duration_display")
         composeRule.onNodeWithTag("hour_key_9").performScrollTo().performClick()
         composeRule.onNodeWithTag("duration_display").assertTextEquals("9")
+        // New drafts default to automatic overtime, so the panel opens with
+        // automatic already selected and the standard-hours rule applied.
+        composeRule.onNodeWithTag("day_editor_more_toggle")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("day_editor_scroll")
+            .performScrollToNode(hasTestTag("day_editor_overtime_row"))
+        composeRule.onNodeWithTag("day_editor_overtime_auto")
+            .assertIsDisplayed()
         captureSheet("ledger-editor.png")
         composeRule.onNodeWithTag("save_day_button")
             .assertIsDisplayed()
@@ -120,7 +184,11 @@ class MainActivitySmokeTest {
 
         waitForTagGone("save_day_button")
         waitForTag("summary_total")
-        composeRule.onNodeWithTag("summary_total").assertTextEquals("9")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                composeRule.onNodeWithTag("summary_total").assertTextEquals("9")
+            }.isSuccess
+        }
         composeRule.onNodeWithTag("summary_average").assertTextEquals("9")
         composeRule.onNodeWithTag("summary_overtime").assertTextEquals("加班 1h · 11%")
         composeRule.onNodeWithText("查看今天").assertIsDisplayed()
@@ -136,11 +204,15 @@ class MainActivitySmokeTest {
         composeRule.onNodeWithTag("tab_stats").assertIsSelected()
         composeRule.onNodeWithTag("insights_sheet").assertDoesNotExist()
         composeRule.onNodeWithText("完成").assertDoesNotExist()
-        composeRule.onNodeWithTag("statistics_income_setup").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("insights_total").performScrollTo().assertTextEquals("9h")
+        composeRule.onNodeWithTag("cycle_summary_card", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("未配置收入").assertIsDisplayed()
         captureActivity("ledger-statistics-setup.png")
+        composeRule.onNodeWithTag("cycle_summary_closeout_row")
+            .performScrollTo()
+            .performClick()
 
-        composeRule.onNodeWithTag("statistics_income_setup").performScrollTo().performClick()
         waitForTag("income_settings_screen")
         composeRule.onNodeWithTag("income_settings_screen_top_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("hourly_rate_input").assertIsDisplayed()
@@ -268,16 +340,7 @@ class MainActivitySmokeTest {
             .performScrollTo()
             .assertTextEquals("¥285.00")
         captureActivity("ledger-statistics.png")
-        ensureIncomeDetailsVisible()
-        composeRule.onNodeWithTag("insights_income_regular")
-            .performScrollTo()
-            .assertTextEquals("¥240.00")
-        composeRule.onNodeWithTag("insights_income_workday_overtime")
-            .performScrollTo()
-            .assertTextEquals("¥45.00")
-        composeRule.onNodeWithTag("insights_income_offday_overtime")
-            .performScrollTo()
-            .assertTextEquals("¥0.00")
+        composeRule.onNodeWithTag("cycle_summary_closeout_row").assertIsDisplayed()
         composeRule.onNodeWithTag("insights_trend_chart")
             .performScrollTo()
             .assertIsDisplayed()
@@ -582,6 +645,14 @@ class MainActivitySmokeTest {
         composeRule.onNodeWithTag("monthly_salary_input").performTextInput("8000")
         captureActivity("ledger-income-monthly.png")
 
+        composeRule.onNodeWithTag("income_mode_WEEKLY").performClick()
+        waitForTag("weekly_salary_input")
+        composeRule.onNodeWithTag("weekly_salary_input").performTextInput("2500")
+        composeRule.onNodeWithTag("weekly_planned_days").performScrollTo()
+        captureActivity("ledger-income-weekly.png")
+        composeRule.onNodeWithTag("income_mode_MONTHLY").performClick()
+        waitForTag("monthly_salary_input")
+
         composeRule.onNodeWithTag("pay_cycle_quick_26").performScrollTo().performClick()
         composeRule.onNodeWithTag("pay_cycle_end_input").performTextClearance()
         composeRule.onNodeWithTag("pay_cycle_end_input").performTextInput("25")
@@ -616,28 +687,12 @@ class MainActivitySmokeTest {
         waitForTag("statistics_screen")
         composeRule.onNodeWithTag("insights_expected_pay")
             .performScrollTo()
-            .assertTextEquals("¥853.52")
-        ensureIncomeDetailsVisible()
-        composeRule.onNodeWithTag("insights_income_fixed_allowance")
-            .performScrollTo()
-            .assertTextEquals("¥300.00")
-        composeRule.onNodeWithTag("insights_income_attendance_bonus")
-            .performScrollTo()
-            .assertTextEquals("¥200.00")
-        composeRule.onNodeWithTag("insights_income_meal")
-            .performScrollTo()
-            .assertTextEquals("¥15.00")
-        composeRule.onNodeWithTag("insights_income_transport")
-            .performScrollTo()
-            .assertTextEquals("¥10.00")
-        composeRule.onNodeWithTag("insights_income_deduction")
-            .performScrollTo()
-            .assertTextEquals("-¥50.00")
+            .assertTextEquals("¥2,817.74")
         composeRule.onNodeWithText("本周期预计应发").performScrollTo()
         captureActivity("ledger-statistics.png")
         composeRule.onNodeWithTag("insights_income_target_percent")
             .performScrollTo()
-            .assertTextEquals("9%")
+            .assertTextEquals("10%")
         composeRule.onNodeWithTag("insights_minutes_target_percent")
             .performScrollTo()
             .assertTextEquals("6%")
@@ -800,18 +855,11 @@ class MainActivitySmokeTest {
         composeRule.onNodeWithTag("save_day_button").performClick()
         waitForTagGone("save_day_button")
 
-        composeRule.onNodeWithTag("tab_stats").performClick()
-        waitForTag("statistics_screen")
-        ensureIncomeDetailsVisible()
-        composeRule.onNodeWithTag("insights_income_paid_leave")
+        composeRule.onNodeWithTag("tab_profile").performClick()
+        waitForTag("profile_screen")
+        composeRule.onNodeWithTag("profile_income_adjustments")
             .performScrollTo()
-            .assertExists()
-        composeRule.onNodeWithTag("insights_attendance_reason")
-            .performScrollTo()
-            .assertExists()
-        captureActivity("ledger-income-composition-v015.png")
-
-        clickClearOfBottomBar("insights_manage_adjustments", "statistics_scroll")
+            .performClick()
         waitForTag("income_adjustments_screen")
         composeRule.onNodeWithTag("adjustment_type_BONUS").performClick()
         composeRule.onNodeWithTag("adjustment_amount_input")
@@ -830,10 +878,18 @@ class MainActivitySmokeTest {
         waitForTag("profile_screen")
         composeRule.onNodeWithTag("tab_stats").performClick()
         waitForTag("statistics_screen")
-        ensureIncomeDetailsVisible()
-        composeRule.onNodeWithTag("insights_income_one_time_bonus")
+        composeRule.onNodeWithTag("cycle_summary_closeout_row")
             .performScrollTo()
-            .assertTextEquals("¥500.00")
+            .performClick()
+        waitForTag("closeout_screen")
+        composeRule.onNodeWithTag("closeout_lines_toggle").performClick()
+        composeRule.onNodeWithText("计薪请假").performScrollTo().assertExists()
+        composeRule.onNodeWithText("季度奖金", substring = true)
+            .performScrollTo()
+            .assertExists()
+        captureActivity("ledger-income-composition-v015.png")
+        pressSystemBack()
+        waitForTag("statistics_screen")
 
         clickClearOfBottomBar("statistics_open_reports", "statistics_scroll")
         waitForTag("report_screen")
@@ -1027,9 +1083,12 @@ class MainActivitySmokeTest {
             .assertIsSelected()
         captureActivity("ledger-setup-panel.png")
         composeRule.onNodeWithText("下一步").performScrollTo().performClick()
-        waitForText("开始记账")
+        waitForText("把工作日，", substring = true)
         captureActivity("ledger-setup-workdays.png")
-        composeRule.onNodeWithText("开始记账").performScrollTo().performClick()
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        waitForTag("setup_income_step")
+        captureActivity("ledger-setup-income.png")
+        composeRule.onNodeWithTag("setup_income_skip").performScrollTo().performClick()
     }
 
     /**
@@ -1061,18 +1120,30 @@ class MainActivitySmokeTest {
         node.performClick()
     }
 
-    private fun ensureIncomeDetailsVisible() {
-        if (
-            composeRule.onAllNodesWithTag("insights_income_regular")
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        ) {
-            return
+    private fun printUiMedianMetric(name: String, nanos: List<Long>) {
+        val sorted = nanos.sorted()
+        val median = sorted[sorted.size / 2]
+        println(
+            "PERF_BASELINE environment=robolectric_ui sdk=${Build.VERSION.SDK_INT} " +
+                "version=${BuildConfig.VERSION_NAME}/${BuildConfig.VERSION_CODE} " +
+                "os=${System.getProperty("os.name")} java=${System.getProperty("java.version")}",
+        )
+        println("PERF_BASELINE $name=${median / 1_000_000.0}")
+        println("PERF_BASELINE ${name}_sample_count=${nanos.size}")
+        println(
+            "PERF_BASELINE ${name}_samples_ms=${
+                nanos.joinToString(",") { value -> (value / 1_000_000.0).toString() }
+            }",
+        )
+    }
+
+    private fun deliverShortcut(action: String) {
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.dispatchLaunchForTest(
+                Intent(activity, MainActivity::class.java).setAction(action),
+            )
         }
-        composeRule.onNodeWithTag("insights_income_expand")
-            .performScrollTo()
-            .performClick()
-        waitForTag("insights_income_regular")
+        composeRule.waitForIdle()
     }
 
     private fun waitForTag(tag: String) {
@@ -1174,3 +1245,5 @@ class MainActivitySmokeTest {
         }
     }
 }
+
+

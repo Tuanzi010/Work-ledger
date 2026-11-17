@@ -24,6 +24,8 @@ class BackupRepository(
                 .map(WorkProfileEntity::toDomain),
             incomeAdjustments = database.incomeAdjustmentDao().getAll()
                 .map(IncomeAdjustmentEntity::toDomain),
+            closeouts = database.cycleCloseoutDao().getAll()
+                .mapNotNull(CycleCloseoutEntity::toDomainOrNull),
         )
     }
 
@@ -35,6 +37,7 @@ class BackupRepository(
             database.holidayEntryDao().clearAll()
             database.workProfileDao().clearAll()
             database.incomeAdjustmentDao().clearAll()
+            database.cycleCloseoutDao().clearAll()
             val profiles = data.profiles.ifEmpty {
                 listOf(com.workledger.app.domain.WorkProfile())
             }
@@ -65,6 +68,15 @@ class BackupRepository(
                     .sortedWith(compareBy<IncomeAdjustment> { it.cycleStart }
                         .thenBy { it.createdAt })
                     .map { adjustment -> adjustment.copy(id = 0).toEntity() },
+            )
+            database.cycleCloseoutDao().insertAll(
+                data.closeouts
+                    .sortedWith(
+                        compareBy<com.workledger.app.domain.CycleCloseout> {
+                            it.cycleStart
+                        }.thenBy { it.version },
+                    )
+                    .map { closeout -> closeout.copy(id = 0).toEntity() },
             )
         }
     }

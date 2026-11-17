@@ -65,6 +65,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.workledger.app.domain.CustomIncomeAmount
+import com.workledger.app.domain.CustomIncomeCadence
+import com.workledger.app.domain.CycleForecast
 import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.MonthInsight
 import com.workledger.app.domain.WorkLedgerMath
@@ -87,6 +90,7 @@ import com.workledger.app.ui.theme.motionSpring
 import com.workledger.app.ui.theme.motionTween
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
@@ -99,21 +103,37 @@ fun StatisticsScreen(
     onToday: () -> Unit,
     onSelectMonth: (YearMonth) -> Unit,
     onOpenIncomeSettings: () -> Unit,
-    onOpenIncomeAdjustments: () -> Unit,
+    onOpenCloseout: () -> Unit = {},
+    onOpenPending: () -> Unit = {},
     onOpenRecords: () -> Unit,
     onOpenReports: () -> Unit,
 ) {
     val insight = state.selectedInsight
+    val goalInsight = state.goalInsight
     val scrollState = rememberScrollState()
     val pageHorizontal = LocalWorkLedgerWindowSpec.current
         .horizontalPagePaddingDp.dp
     val collapsed = rememberTopBarCollapsed(scrollState)
-    val cycleLabel = insight.cycle?.label
-        ?: state.settings.payCycleFor(state.selectedMonth).label
+    val cycleLabel = statisticsCycleLabel(
+        settings = state.settings,
+        month = state.selectedMonth,
+    )
     val subtitle = RootTopBarCopy.statistics(
         cycleLabel = cycleLabel,
         modeLabel = state.settings.incomeMode.label,
         hasIncome = state.settings.hasIncomeConfigured,
+    )
+    val forecast = state.cycleForecast ?: CycleForecast(
+        cycle = state.cycleInsight.cycle
+            ?: state.settings.payCycleFor(state.selectedMonth),
+        hasIncome = state.settings.hasIncomeConfigured,
+        recordedPayCents = state.cycleInsight.income.expectedPayCents,
+        projectedPayCents = state.cycleInsight.income.expectedPayCents
+            .takeIf { state.settings.hasIncomeConfigured },
+        recordedMinutes = state.cycleInsight.summary.totalMinutes,
+        remainingPlannedDays = 0,
+        remainingPlannedMinutes = 0,
+        assumptions = listOf("按当前收入设置推算", "不含个税社保"),
     )
 
     Column(modifier = Modifier.fillMaxSize().testTag("statistics_screen")) {
@@ -159,17 +179,36 @@ fun StatisticsScreen(
             )
 
             Spacer(Modifier.height(16.dp))
-            IncomeEstimateCard(
-                insight = insight,
-                state = state,
-                onOpenIncomeSettings = onOpenIncomeSettings,
-                onOpenIncomeAdjustments = onOpenIncomeAdjustments,
-            )
+            Box(
+                modifier = Modifier
+                    .testTag("payroll_settlement_card")
+                    .then(
+                        if (state.settings.hasIncomeConfigured) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .testTag("statistics_income_setup")
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "设置收入",
+                                    onClick = onOpenIncomeSettings,
+                                )
+                        },
+                    ),
+            ) {
+                CycleSummaryCard(
+                    state = state,
+                    forecast = forecast,
+                    onOpenIncome = onOpenIncomeSettings,
+                    onOpenCloseout = onOpenCloseout,
+                    onOpenPending = onOpenPending,
+                )
+            }
 
             Spacer(Modifier.height(20.dp))
-            IosSectionHeader(text = "本月表现")
+            IosSectionHeader(text = goalInsight.goalRange.performanceTitle)
             TargetCard(
-                insight = insight,
+                insight = goalInsight,
                 onOpenIncomeSettings = onOpenIncomeSettings,
             )
 
@@ -197,6 +236,28 @@ fun StatisticsScreen(
             Spacer(Modifier.height(112.dp))
         }
     }
+}
+
+private fun statisticsCycleLabel(
+    settings: com.workledger.app.domain.UserSettings,
+    month: YearMonth,
+): String {
+    val monthlyCycle = settings.payCycleFor(month)
+    if (settings.incomeMode != com.workledger.app.domain.IncomeMode.WEEKLY) {
+        return monthlyCycle.label
+    }
+    val cycles = settings.payCycleSchedule().cyclesOverlapping(
+        start = month.atDay(1),
+        end = month.atEndOfMonth(),
+    )
+    if (cycles.isEmpty()) return monthlyCycle.label
+    fun LocalDate.shortLabel(): String = if (year == month.year) {
+        "${monthValue}/${dayOfMonth}"
+    } else {
+        "${year}/${monthValue}/${dayOfMonth}"
+    }
+    return "${cycles.first().start.shortLabel()}–${cycles.last().end.shortLabel()}" +
+        " · ${cycles.size} 个周期"
 }
 
 @Composable
@@ -342,604 +403,6 @@ private fun StatisticsMonthArrow(
             text = symbol,
             style = MaterialTheme.typography.headlineMedium,
             color = IosBlue,
-        )
-    }
-}
-
-@Composable
-private fun IncomeEstimateCard(
-    insight: MonthInsight,
-    state: LedgerUiState,
-    onOpenIncomeSettings: () -> Unit,
-    onOpenIncomeAdjustments: () -> Unit,
-) {
-    val settings = state.settings
-    val reduceMotion = LocalReduceMotion.current
-    if (!settings.hasIncomeConfigured) {
-        IosGroup {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("statistics_income_setup")
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "设置收入",
-                        onClick = onOpenIncomeSettings,
-                    )
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .background(IosBlueSoft, RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "¥",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = IosBlue,
-                    )
-                }
-                Spacer(Modifier.width(11.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                text = "设置收入后显示预计应发",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = IosLabel,
-                    )
-                    Text(
-                text = "工资周期、津贴与目标都在收入设置",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = IosSecondaryLabel,
-                    )
-                }
-                Text(
-                    text = "去设置",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = IosBlue,
-                )
-            }
-        }
-        return
-    }
-
-    val income = insight.income
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val allowanceCents = income.fixedAllowanceCents +
-        income.attendanceBonusCents +
-        income.mealAllowanceCents +
-        income.transportAllowanceCents
-
-    IosGroup {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "本周期预计应发",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = IosSecondaryLabel,
-                    )
-                    Text(
-                        text = WorkLedgerMath.formatMoney(income.expectedPayCents),
-                        modifier = Modifier.testTag("insights_expected_pay"),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = IosGreen,
-                        maxLines = 1,
-                    )
-                }
-                Text(
-                    text = when (settings.incomeMode) {
-                        IncomeMode.HOURLY ->
-                            "¥${WorkLedgerMath.formatHourlyRate(settings.hourlyRateCents)}/h"
-
-                        IncomeMode.MONTHLY ->
-                            "月薪 ${WorkLedgerMath.formatMoney(
-                                settings.monthlySalaryCents.toLong(),
-                            )}"
-                    },
-                    modifier = Modifier
-                        .background(IosGreenSoft, CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = IosGreen,
-                )
-            }
-            Text(
-                text = "按本周期已记录工时估算",
-                style = MaterialTheme.typography.bodySmall,
-                color = IosSecondaryLabel,
-            )
-            Spacer(Modifier.height(10.dp))
-            IncomeCompositionBar(
-                income = income,
-                regularLabel = if (settings.incomeMode == IncomeMode.MONTHLY) {
-                    "基本工资"
-                } else {
-                    "正常收入"
-                },
-            )
-            Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-            ) {
-                IncomeKeyMetric(
-                    modifier = Modifier.weight(1f),
-                    label = "工时",
-                    value = WorkLedgerMath.formatHoursWithUnit(
-                        insight.summary.totalMinutes,
-                    ),
-                )
-                IncomeMetricDivider()
-                IncomeKeyMetric(
-                    modifier = Modifier.weight(1f),
-                    label = "出勤",
-                    value = "${insight.summary.workingDays} 天",
-                )
-                IncomeMetricDivider()
-                IncomeKeyMetric(
-                    modifier = Modifier.weight(1f),
-                    label = "含津贴",
-                    value = WorkLedgerMath.formatMoney(allowanceCents),
-                    valueColor = if (allowanceCents > 0) IosGreen else IosLabel,
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("insights_income_expand")
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = if (expanded) "收起收入构成" else "展开收入构成",
-                        onClick = { expanded = !expanded },
-                    ),
-                shape = RoundedCornerShape(12.dp),
-                color = IosBlueSoft.copy(alpha = 0.62f),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "收入构成",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = IosBlue,
-                    )
-                    Text(
-                        text = if (expanded) "收起 ⌃" else "展开 ⌄",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = IosBlue,
-                    )
-                }
-            }
-            AnimatedVisibility(
-                visible = expanded,
-                enter = fadeIn(
-                    motionTween(
-                        WorkLedgerMotion.FastMillis,
-                        reduceMotion,
-                    ),
-                ) + expandVertically(
-                    motionTween(
-                        WorkLedgerMotion.StandardMillis,
-                        reduceMotion,
-                    ),
-                ),
-                exit = fadeOut(
-                    motionTween(
-                        WorkLedgerMotion.InstantMillis,
-                        reduceMotion,
-                    ),
-                ) + shrinkVertically(
-                    motionTween(
-                        WorkLedgerMotion.StandardMillis,
-                        reduceMotion,
-                    ),
-                ),
-            ) {
-                Column {
-                    Spacer(Modifier.height(8.dp))
-                    IosDivider(startPadding = 0.dp)
-                    Spacer(Modifier.height(5.dp))
-                    IncomeLine(
-                        label = if (settings.incomeMode == IncomeMode.MONTHLY) {
-                            "基本工资"
-                        } else {
-                            "正常收入"
-                        },
-                        detail = WorkLedgerMath.formatHoursWithUnit(income.regularMinutes),
-                        amount = WorkLedgerMath.formatMoney(income.regularPayCents),
-                        testTag = "insights_income_regular",
-                    )
-                    IncomeLine(
-                        label = "工作日加班",
-                        detail = buildString {
-                            append(
-                                WorkLedgerMath.formatHoursWithUnit(
-                                    income.workdayOvertimeMinutes,
-                                ),
-                            )
-                            append(" · ")
-                            append(
-                                WorkLedgerMath.formatMultiplier(
-                                    settings.workdayOvertimeMultiplierBp,
-                                ),
-                            )
-                        },
-                        amount = WorkLedgerMath.formatMoney(income.workdayOvertimePayCents),
-                        testTag = "insights_income_workday_overtime",
-                    )
-                    IncomeLine(
-                        label = "休息日加班",
-                        detail = buildString {
-                            append(
-                                WorkLedgerMath.formatHoursWithUnit(
-                                    income.offdayOvertimeMinutes,
-                                ),
-                            )
-                            append(" · ")
-                            append(
-                                WorkLedgerMath.formatMultiplier(
-                                    settings.offdayOvertimeMultiplierBp,
-                                ),
-                            )
-                        },
-                        amount = WorkLedgerMath.formatMoney(income.offdayOvertimePayCents),
-                        testTag = "insights_income_offday_overtime",
-                    )
-                    if (income.paidLeaveMinutes > 0) {
-                        IncomeLine(
-                            label = "计薪请假",
-                            detail = WorkLedgerMath.formatHoursWithUnit(
-                                income.paidLeaveMinutes,
-                            ),
-                            amount = WorkLedgerMath.formatMoney(income.leavePayCents),
-                            testTag = "insights_income_paid_leave",
-                        )
-                    }
-                    if (income.fixedAllowanceCents > 0) {
-                        IncomeLine(
-                            label = "固定津贴",
-                            detail = "每周期",
-                            amount = WorkLedgerMath.formatMoney(income.fixedAllowanceCents),
-                            testTag = "insights_income_fixed_allowance",
-                        )
-                    }
-                    if (income.attendanceBonusCents > 0) {
-                        IncomeLine(
-                            label = "全勤奖",
-                            detail = income.attendanceBonusStatus.label,
-                            amount = WorkLedgerMath.formatMoney(income.attendanceBonusCents),
-                            testTag = "insights_income_attendance_bonus",
-                        )
-                    }
-                    if (
-                        settings.attendanceBonusCents > 0 &&
-                        income.attendanceBonusStatus !=
-                        com.workledger.app.domain.AttendanceBonusStatus.HIT
-                    ) {
-                        Text(
-                            text = "全勤奖 · ${income.attendanceBonusStatus.label}",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp)
-                                .testTag("insights_attendance_reason"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = IosOrange,
-                        )
-                    }
-                    if (income.mealAllowanceCents > 0) {
-                        IncomeLine(
-                            label = "餐补",
-                            detail = "出勤 ${insight.summary.workingDays} 天",
-                            amount = WorkLedgerMath.formatMoney(income.mealAllowanceCents),
-                            testTag = "insights_income_meal",
-                        )
-                    }
-                    if (income.transportAllowanceCents > 0) {
-                        IncomeLine(
-                            label = "交通补贴",
-                            detail = "出勤 ${insight.summary.workingDays} 天",
-                            amount = WorkLedgerMath.formatMoney(
-                                income.transportAllowanceCents,
-                            ),
-                            testTag = "insights_income_transport",
-                        )
-                    }
-                    if (income.deductionCents > 0) {
-                        IncomeLine(
-                            label = "扣款",
-                            detail = "每周期固定扣除",
-                            amount = "-${WorkLedgerMath.formatMoney(income.deductionCents)}",
-                            amountColor = IosOrange,
-                            testTag = "insights_income_deduction",
-                        )
-                    }
-                    if (income.oneTimeBonusCents > 0) {
-                        IncomeLine(
-                            label = "一次性奖金",
-                            detail = "本周期单独计入",
-                            amount = WorkLedgerMath.formatMoney(income.oneTimeBonusCents),
-                            testTag = "insights_income_one_time_bonus",
-                        )
-                    }
-                    if (income.oneTimeAllowanceCents > 0) {
-                        IncomeLine(
-                            label = "一次性补贴",
-                            detail = "本周期单独计入",
-                            amount = WorkLedgerMath.formatMoney(
-                                income.oneTimeAllowanceCents,
-                            ),
-                            testTag = "insights_income_one_time_allowance",
-                        )
-                    }
-                    if (income.backPayCents > 0) {
-                        IncomeLine(
-                            label = "补发",
-                            detail = "本周期单独计入",
-                            amount = WorkLedgerMath.formatMoney(income.backPayCents),
-                            testTag = "insights_income_back_pay",
-                        )
-                    }
-                    if (income.oneTimeDeductionCents > 0) {
-                        IncomeLine(
-                            label = "一次性扣款",
-                            detail = "本周期单独扣除",
-                            amount = "-${WorkLedgerMath.formatMoney(
-                                income.oneTimeDeductionCents,
-                            )}",
-                            amountColor = IosOrange,
-                            testTag = "insights_income_one_time_deduction",
-                        )
-                    }
-                    if (income.oneTimeAdjustmentCount > 0) {
-                        Spacer(Modifier.height(5.dp))
-                        Text(
-                            text = "已计入 ${income.oneTimeAdjustmentCount} 笔一次性收入或扣款",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = IosSecondaryLabel,
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("insights_manage_adjustments")
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "管理一次性收入",
-                                onClick = onOpenIncomeAdjustments,
-                            )
-                            .background(
-                                IosBlueSoft.copy(alpha = 0.66f),
-                                RoundedCornerShape(12.dp),
-                            )
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "管理一次性奖金、补贴、补发与扣款",
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = IosBlue,
-                        )
-                        Text(
-                            text = "›",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = IosBlue,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            IosDivider(startPadding = 0.dp)
-            Spacer(Modifier.height(8.dp))
-            Text(
-            text = "估算不含社保与个税，实际以单位结算为准",
-                modifier = Modifier.testTag("insights_income_disclaimer"),
-                style = MaterialTheme.typography.labelSmall,
-                color = IosTertiaryLabel,
-            )
-        }
-    }
-}
-
-@Composable
-private fun IncomeCompositionBar(
-    income: com.workledger.app.domain.IncomeSummary,
-    regularLabel: String,
-) {
-    val composition = remember(income) { incomeComposition(income) }
-    val reduceMotion = LocalReduceMotion.current
-    var started by remember { mutableStateOf(false) }
-    val barProgress by animateFloatAsState(
-        targetValue = if (started) 1f else 0f,
-        animationSpec = motionTween(
-            durationMillis = WorkLedgerMotion.EmphasizedMillis,
-            reduceMotion = reduceMotion,
-        ),
-        label = "income-composition-bar",
-    )
-    LaunchedEffect(Unit) { started = true }
-    val total = composition.grossCents
-    val description = composition.segments.joinToString("，") { segment ->
-        "${incomeCompositionLabel(segment.kind, regularLabel)}" +
-            WorkLedgerMath.formatMoney(segment.amountCents)
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "收入构成",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall,
-                color = IosSecondaryLabel,
-            )
-            if (composition.deductionCents > 0) {
-                Text(
-                    text = "已扣 ${WorkLedgerMath.formatMoney(composition.deductionCents)}",
-                    modifier = Modifier.testTag("insights_income_composition_deduction"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = IosOrange,
-                )
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(10.dp)
-                .clip(CircleShape)
-                .background(IosFill)
-                .testTag("insights_income_composition_bar")
-                .semantics { contentDescription = "收入构成，$description" },
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            if (total > 0) {
-                composition.segments.forEach { segment ->
-                    val weight = segment.amountCents.toFloat() / total * barProgress
-                    if (weight > 0.0001f) {
-                        Box(
-                            modifier = Modifier
-                                .weight(weight)
-                                .fillMaxHeight()
-                                .background(incomeCompositionColor(segment.kind)),
-                        )
-                    }
-                }
-            }
-        }
-        if (composition.segments.isNotEmpty()) {
-            Spacer(Modifier.height(7.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                composition.segments.forEach { segment ->
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .background(
-                                    incomeCompositionColor(segment.kind),
-                                    CircleShape,
-                                ),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = incomeCompositionLabel(segment.kind, regularLabel),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = IosSecondaryLabel,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun incomeCompositionColor(kind: IncomeCompositionKind): Color = when (kind) {
-    IncomeCompositionKind.REGULAR -> IosBlue
-    IncomeCompositionKind.OVERTIME -> IosOrange
-    IncomeCompositionKind.ALLOWANCE -> IosGreen
-    IncomeCompositionKind.ONE_TIME -> IosIndigo
-}
-
-private fun incomeCompositionLabel(
-    kind: IncomeCompositionKind,
-    regularLabel: String,
-): String = when (kind) {
-    IncomeCompositionKind.REGULAR -> regularLabel
-    IncomeCompositionKind.OVERTIME -> "加班"
-    IncomeCompositionKind.ALLOWANCE -> "津贴"
-    IncomeCompositionKind.ONE_TIME -> "一次性"
-}
-
-@Composable
-private fun IncomeKeyMetric(
-    modifier: Modifier,
-    label: String,
-    value: String,
-    valueColor: Color = IosLabel,
-) {
-    Column(modifier = modifier) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = IosSecondaryLabel,
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = valueColor,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun IncomeMetricDivider() {
-    Box(
-        modifier = Modifier
-            .padding(horizontal = 10.dp)
-            .width(0.5.dp)
-            .height(34.dp)
-            .background(IosSeparator.copy(alpha = 0.65f)),
-    )
-}
-
-@Composable
-private fun IncomeLine(
-    label: String,
-    detail: String,
-    amount: String,
-    amountColor: Color = IosLabel,
-    testTag: String,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = IosLabel,
-            )
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.labelSmall,
-                color = IosSecondaryLabel,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(
-            text = amount,
-            modifier = Modifier.testTag(testTag),
-            style = MaterialTheme.typography.titleMedium,
-            color = amountColor,
         )
     }
 }
@@ -1330,6 +793,7 @@ private fun TargetCard(
     val minutesTarget = insight.targetMinutes
     val hasTarget = incomeTarget > 0 || minutesTarget > 0
     val plannedMinutes = insight.plannedMinutes
+    val goalRange = insight.goalRange
 
     IosGroup(modifier = Modifier.testTag("statistics_targets")) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -1339,16 +803,24 @@ private fun TargetCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (hasTarget) "目标进度" else "还没有月度目标",
+                        text = if (hasTarget) {
+                            goalRange.title
+                        } else {
+                            "还没有${goalRange.title.removeSuffix("目标")}目标"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = IosLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${insight.plannedDays} 个计划工作日 · ${
+                        text = "${goalRange.periodLabel} · ${insight.plannedDays} 个计划日 · ${
                             WorkLedgerMath.formatHoursWithUnit(plannedMinutes)
-                        } 计划工时",
+                        } 计划",
                         style = MaterialTheme.typography.bodySmall,
                         color = IosSecondaryLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Text(
@@ -1357,7 +829,7 @@ private fun TargetCard(
                         .testTag("insights_target_settings")
                         .clickable(
                             role = Role.Button,
-                            onClickLabel = "设置月度目标",
+                            onClickLabel = "设置${goalRange.title}",
                             onClick = onOpenIncomeSettings,
                         )
                         .padding(horizontal = 8.dp, vertical = 5.dp),

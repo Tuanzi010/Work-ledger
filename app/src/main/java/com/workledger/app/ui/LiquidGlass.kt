@@ -54,6 +54,12 @@ val LocalLiquidGlassIntensity = compositionLocalOf {
 internal val LiquidGlassBorder = Color(0xE8FFFFFF)
 internal val LiquidGlassHighlight = Color(0xBFFFFFFF)
 
+internal fun liquidGlassBorderColor(dark: Boolean): Color =
+    if (dark) Color(0x665A6A80) else LiquidGlassBorder
+
+internal fun liquidGlassHighlightColor(dark: Boolean): Color =
+    if (dark) Color(0x33FFFFFF) else LiquidGlassHighlight
+
 @Composable
 internal fun rememberLiquidGlassProgress(): Float {
     val enabled = LocalLiquidGlassEnabled.current
@@ -124,27 +130,38 @@ internal fun effectiveSurfaceOpacity(
 internal fun liquidGlassTopBarBaseColor(
     glassProgress: Float,
     backgroundOpacity: Float,
+    dark: Boolean = false,
 ): Color {
     val opacity = effectiveSurfaceOpacity(backgroundOpacity, glassProgress)
-    return Color.White.copy(alpha = 0.72f * opacity * glassProgress)
+    val base = if (dark) Color(0xFF1B1D22) else Color.White
+    return base.copy(alpha = 0.72f * opacity * glassProgress)
 }
 
 internal fun liquidGlassTopBarBrush(
     progress: Float,
     intensity: Float = 1f,
+    dark: Boolean = false,
 ): Brush {
     val safeProgress = progress.coerceIn(0f, 1f)
     val safeIntensity = intensity.coerceIn(0f, 1f)
+    val frost = if (dark) Color(0xFF29313C) else Color(0xFFF8FBFF)
+    val tint = if (dark) Color(0xFF182432) else Color(0xFFEAF4FF)
     return Brush.linearGradient(
         colorStops = arrayOf(
-            0f to Color.White.copy(alpha = 0.28f * safeProgress * safeIntensity),
-            0.38f to Color(0xFFF8FBFF).copy(
+            0f to (if (dark) Color(0xFF39414D) else Color.White).copy(
+                alpha = (if (dark) 0.10f else 0.28f) *
+                    safeProgress * safeIntensity,
+            ),
+            0.38f to frost.copy(
                 alpha = 0.20f * safeProgress * safeIntensity,
             ),
-            0.76f to Color(0xFFEAF4FF).copy(
+            0.76f to tint.copy(
                 alpha = 0.24f * safeProgress * safeIntensity,
             ),
-            1f to IosBlueSoft.copy(alpha = 0.36f * safeProgress * safeIntensity),
+            1f to IosBlueSoft.copy(
+                alpha = (if (dark) 0.20f else 0.36f) *
+                    safeProgress * safeIntensity,
+            ),
         ),
         start = Offset.Zero,
         end = Offset.Infinite,
@@ -154,19 +171,28 @@ internal fun liquidGlassTopBarBrush(
 internal fun liquidGlassBottomBarBrush(
     progress: Float,
     intensity: Float = 1f,
+    dark: Boolean = false,
 ): Brush {
     val safeProgress = progress.coerceIn(0f, 1f)
     val safeIntensity = intensity.coerceIn(0f, 1f)
+    val frost = if (dark) Color(0xFF29313C) else Color(0xFFF8FBFF)
+    val tint = if (dark) Color(0xFF182432) else Color(0xFFE8F3FF)
     return Brush.linearGradient(
         colorStops = arrayOf(
-            0f to Color.White.copy(alpha = 0.30f * safeProgress * safeIntensity),
-            0.34f to Color(0xFFF8FBFF).copy(
+            0f to (if (dark) Color(0xFF39414D) else Color.White).copy(
+                alpha = (if (dark) 0.10f else 0.30f) *
+                    safeProgress * safeIntensity,
+            ),
+            0.34f to frost.copy(
                 alpha = 0.18f * safeProgress * safeIntensity,
             ),
-            0.74f to Color(0xFFE8F3FF).copy(
+            0.74f to tint.copy(
                 alpha = 0.22f * safeProgress * safeIntensity,
             ),
-            1f to IosBlueSoft.copy(alpha = 0.32f * safeProgress * safeIntensity),
+            1f to IosBlueSoft.copy(
+                alpha = (if (dark) 0.18f else 0.32f) *
+                    safeProgress * safeIntensity,
+            ),
         ),
         start = Offset.Zero,
         end = Offset.Infinite,
@@ -176,16 +202,24 @@ internal fun liquidGlassBottomBarBrush(
 internal fun liquidGlassSelectionBrush(
     progress: Float,
     intensity: Float = 1f,
+    dark: Boolean = false,
 ): Brush {
     val safeProgress = progress.coerceIn(0f, 1f)
     val safeIntensity = intensity.coerceIn(0f, 1f)
+    val warm = if (dark) Color(0xFF2B3542) else Color(0xFFEFF7FF)
     return Brush.linearGradient(
         colorStops = arrayOf(
-            0f to Color.White.copy(alpha = 0.30f * safeProgress * safeIntensity),
-            0.55f to Color(0xFFEFF7FF).copy(
+            0f to (if (dark) Color(0xFF39414D) else Color.White).copy(
+                alpha = (if (dark) 0.08f else 0.30f) *
+                    safeProgress * safeIntensity,
+            ),
+            0.55f to warm.copy(
                 alpha = 0.22f * safeProgress * safeIntensity,
             ),
-            1f to IosBlueSoft.copy(alpha = 0.42f * safeProgress * safeIntensity),
+            1f to IosBlueSoft.copy(
+                alpha = (if (dark) 0.22f else 0.42f) *
+                    safeProgress * safeIntensity,
+            ),
         ),
         start = Offset.Zero,
         end = Offset.Infinite,
@@ -200,17 +234,24 @@ internal fun liquidGlassSelectionBrush(
 internal fun liquidGlassFrostBrush(
     progress: Float,
     intensity: Float,
+    dark: Boolean = false,
 ): Brush {
     val safeProgress = progress.coerceIn(0f, 1f)
     val safeIntensity = intensity.coerceIn(0f, 1f)
     return Brush.verticalGradient(
         colorStops = arrayOf(
-            0f to Color.White.copy(alpha = 0.10f * safeProgress * safeIntensity),
+            0f to (if (dark) Color(0xFF6F7888) else Color.White).copy(
+                alpha = (if (dark) 0.035f else 0.10f) *
+                    safeProgress * safeIntensity,
+            ),
             0.42f to Color.Transparent,
-            0.78f to Color(0xFFD9E9FF).copy(
+            0.78f to (if (dark) Color(0xFF26384D) else Color(0xFFD9E9FF)).copy(
                 alpha = 0.055f * safeProgress * safeIntensity,
             ),
-            1f to Color.White.copy(alpha = 0.12f * safeProgress * safeIntensity),
+            1f to (if (dark) Color(0xFF6F7888) else Color.White).copy(
+                alpha = (if (dark) 0.045f else 0.12f) *
+                    safeProgress * safeIntensity,
+            ),
         ),
     )
 }

@@ -9,4 +9,10 @@
     <string name="widget_hint">点“记一笔”补上今天的工时</string>
     <string name="widget_quick_record">＋ 记一笔</string>
     <string name="widget_open">打开 ›</string>
+    <string name="shortcut_today_short">记今天</string>
+    <string name="shortcut_today_long">记下今天的工时</string>
+    <string name="shortcut_yesterday_short">补昨天</string>
+    <string name="shortcut_yesterday_long">补记昨天的工时</string>
+    <string name="shortcut_statistics_short">看统计</string>
+    <string name="shortcut_statistics_long">查看统计与收入</string>
 </resources>

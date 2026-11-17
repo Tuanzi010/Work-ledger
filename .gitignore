@@ -11,3 +11,7 @@ app/build
 *.log
 hs_err_pid*.log
 replay_pid*.log
+
+# 交付产物与浏览器 profile：体积大且可重建，不进版本库
+/outputs
+/browser

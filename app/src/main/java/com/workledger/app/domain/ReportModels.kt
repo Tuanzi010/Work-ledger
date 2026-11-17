@@ -59,7 +59,74 @@ data class WorkReport(
         get() = ChronoUnit.DAYS.between(start, end) + 1
 }
 
+data class ReportPeriod(
+    val start: LocalDate,
+    val end: LocalDate,
+) {
+    val dayCount: Long
+        get() = ChronoUnit.DAYS.between(start, end) + 1
+}
+
+data class ReportComparison(
+    val previousStart: LocalDate,
+    val previousEnd: LocalDate,
+    val previousTotalMinutes: Int,
+    val previousDayIncomeCents: Long,
+    val minutesDelta: Int,
+    val workingDaysDelta: Int,
+    val dayIncomeDeltaCents: Long,
+    val minutesPercent: Int?,
+    val dayIncomePercent: Int?,
+) {
+    val hasPreviousData: Boolean
+        get() = previousTotalMinutes > 0 || previousDayIncomeCents > 0L
+}
+
 object ReportMath {
+    /**
+     * 区间报表默认对比紧邻的等长上一周期。年度模式由界面直接传入上一年，
+     * 避免闰年导致“上一年”被截成 365 天。
+     */
+    fun previousPeriod(start: LocalDate, end: LocalDate): ReportPeriod {
+        val safeStart = minOf(start, end)
+        val safeEnd = maxOf(start, end)
+        val days = ChronoUnit.DAYS.between(safeStart, safeEnd) + 1
+        val previousEnd = safeStart.minusDays(1)
+        return ReportPeriod(
+            start = previousEnd.minusDays(days - 1),
+            end = previousEnd,
+        )
+    }
+
+    fun compare(current: WorkReport, previous: WorkReport): ReportComparison {
+        val minutesDelta = current.totalMinutes - previous.totalMinutes
+        val workingDaysDelta = current.workingDays - previous.workingDays
+        val dayIncomeDelta = current.dayIncomeCents - previous.dayIncomeCents
+        return ReportComparison(
+            previousStart = previous.start,
+            previousEnd = previous.end,
+            previousTotalMinutes = previous.totalMinutes,
+            previousDayIncomeCents = previous.dayIncomeCents,
+            minutesDelta = minutesDelta,
+            workingDaysDelta = workingDaysDelta,
+            dayIncomeDeltaCents = dayIncomeDelta,
+            minutesPercent = percentDelta(
+                current = current.totalMinutes.toLong(),
+                previous = previous.totalMinutes.toLong(),
+            ),
+            dayIncomePercent = percentDelta(
+                current = current.dayIncomeCents,
+                previous = previous.dayIncomeCents,
+            ),
+        )
+    }
+
+    fun percentDelta(current: Long, previous: Long): Int? {
+        if (previous == 0L) return null
+        return ((current - previous) * 100.0 / kotlin.math.abs(previous))
+            .toInt()
+    }
+
     fun build(
         records: Collection<WorkDay>,
         settings: UserSettings,
@@ -67,6 +134,9 @@ object ReportMath {
         start: LocalDate,
         end: LocalDate,
         generatedOn: LocalDate = LocalDate.now(),
+        holidayPayMultipliers: Map<LocalDate, Int> =
+            settings.holidayPayMultipliers(),
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
     ): WorkReport {
         val safeStart = if (end.isBefore(start)) end else start
         val safeEnd = if (end.isBefore(start)) start else end
@@ -82,15 +152,20 @@ object ReportMath {
         var dayIncome = 0L
         val dailyRows = recordsInRange.map { day ->
             val cycle = settings.payCycleContaining(day.date)
+            val scheduledWorkday = scheduledWorkdayOverrides[day.date]
+                ?: (day.date.dayOfWeek in settings.workdays)
             val plannedDayCount = WorkLedgerMath.plannedDays(
                 start = cycle.start,
                 end = cycle.end,
                 workdays = settings.workdays,
+                scheduledWorkdayOverrides = scheduledWorkdayOverrides,
             )
             val income = WorkLedgerMath.calculateDayIncomeForSettings(
                 day = day,
                 settings = settings,
                 plannedDayCount = plannedDayCount,
+                holidayPayMultiplierBp = holidayPayMultipliers[day.date],
+                isScheduledWorkday = scheduledWorkday,
             )
             dayIncome += income.totalPayCents
             ReportDayRow(
@@ -102,6 +177,7 @@ object ReportMath {
                     day = day,
                     standardMinutes = settings.standardMinutes,
                     workdays = settings.workdays,
+                    isScheduledWorkday = scheduledWorkday,
                 ),
                 incomeCents = income.totalPayCents,
                 leaveType = day.leaveType,
@@ -131,6 +207,8 @@ object ReportMath {
                     settings = settings,
                     cycle = cycle,
                     adjustments = adjustments.toList(),
+                    holidayPayMultipliers = holidayPayMultipliers,
+                    scheduledWorkdayOverrides = scheduledWorkdayOverrides,
                 )
                 allowance += cycleIncome.allowancePayCents
                 oneTimeIncome += cycleIncome.oneTimeIncomeCents
@@ -146,6 +224,8 @@ object ReportMath {
             settings = settings,
             start = safeStart,
             end = safeEnd,
+            holidayPayMultipliers = holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
         )
         val expectedPay = (
             dayIncome +
@@ -183,6 +263,8 @@ object ReportMath {
         settings: UserSettings,
         start: LocalDate,
         end: LocalDate,
+        holidayPayMultipliers: Map<LocalDate, Int>,
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean>,
     ): List<ReportMonthRow> {
         val rows = mutableListOf<ReportMonthRow>()
         var month = YearMonth.from(start)
@@ -204,11 +286,16 @@ object ReportMath {
                     start = cycle.start,
                     end = cycle.end,
                     workdays = settings.workdays,
+                    scheduledWorkdayOverrides = scheduledWorkdayOverrides,
                 )
+                val scheduledWorkday = scheduledWorkdayOverrides[day.date]
+                    ?: (day.date.dayOfWeek in settings.workdays)
                 WorkLedgerMath.calculateDayIncomeForSettings(
                     day = day,
                     settings = settings,
                     plannedDayCount = plannedDayCount,
+                    holidayPayMultiplierBp = holidayPayMultipliers[day.date],
+                    isScheduledWorkday = scheduledWorkday,
                 ).totalPayCents
             }
             rows += ReportMonthRow(

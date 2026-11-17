@@ -9,10 +9,19 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import com.workledger.app.domain.DayEditorPresentation
 import com.workledger.app.domain.DEFAULT_PROFILE_ID
+import com.workledger.app.domain.GoalPeriodMode
+import com.workledger.app.domain.CustomIncomeCadence
+import com.workledger.app.domain.CustomIncomeRule
 import com.workledger.app.domain.IncomeMode
+import com.workledger.app.domain.HolidayPaySettings
 import com.workledger.app.domain.LiquidGlassIntensity
+import com.workledger.app.domain.PayrollSettlement
+import com.workledger.app.domain.PayrollSettlementLine
+import com.workledger.app.domain.PayrollSettlementLineCategory
+import com.workledger.app.domain.RecordTemplate
 import com.workledger.app.domain.ShiftType
 import com.workledger.app.domain.SurfaceOpacity
+import com.workledger.app.domain.ThemeMode
 import com.workledger.app.domain.TimeEntryMode
 import com.workledger.app.domain.UserSettings
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +44,114 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SettingsRepositoryTest {
+    @Test
+    fun customMultiplierAndIncomeRulesPersistWithExistingSettingsFlow() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-custom-income-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val repository = SettingsRepository(store)
+            repository.saveSetup(
+                standardMinutes = 480,
+                workdays = setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY),
+                defaultShift = ShiftType.DAY,
+            )
+            val rule = CustomIncomeRule(
+                id = "night",
+                name = "夜班补贴",
+                type = com.workledger.app.domain.IncomeAdjustmentType.ALLOWANCE,
+                amountCents = 2_500,
+                cadence = CustomIncomeCadence.WORKDAY,
+            )
+
+            repository.saveIncomeSettings(
+                mode = IncomeMode.HOURLY,
+                hourlyRateCents = 3_000,
+                monthlySalaryCents = 0,
+                workdayOvertimeMultiplierBp = 130,
+                offdayOvertimeMultiplierBp = 175,
+                fixedAllowanceCents = 0,
+                attendanceBonusCents = 0,
+                mealAllowanceCents = 0,
+                transportAllowanceCents = 0,
+                deductionCents = 0,
+                monthlyIncomeTargetCents = 0,
+                monthlyTargetMinutes = 0,
+                payCycleStartDay = 1,
+                payCycleEndDay = 31,
+                customIncomeRules = listOf(rule),
+                workdayOvertimeHourlyRateCents = 2_500,
+                offdayOvertimeHourlyRateCents = 3_500,
+            )
+
+            val saved = repository.settings.first()
+            assertEquals(130, saved.workdayOvertimeMultiplierBp)
+            assertEquals(175, saved.offdayOvertimeMultiplierBp)
+            assertEquals(2_500, saved.workdayOvertimeHourlyRateCents)
+            assertEquals(3_500, saved.offdayOvertimeHourlyRateCents)
+            assertEquals(listOf(rule), saved.customIncomeRules)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun holidayPaySelectionPersistsAndSurvivesIncomeSettingsSave() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-holiday-pay-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        val holidayPay = HolidayPaySettings(
+            enabled = true,
+            multiplierBp = 325,
+            dates = setOf(
+                LocalDate.of(2026, 10, 1),
+                LocalDate.of(2026, 10, 2),
+            ),
+        )
+        try {
+            val repository = SettingsRepository(store)
+            repository.saveIncomeSettings(
+                mode = IncomeMode.HOURLY,
+                hourlyRateCents = 3_000,
+                monthlySalaryCents = 0,
+                workdayOvertimeMultiplierBp = 150,
+                offdayOvertimeMultiplierBp = 200,
+                fixedAllowanceCents = 0,
+                attendanceBonusCents = 0,
+                mealAllowanceCents = 0,
+                transportAllowanceCents = 0,
+                deductionCents = 0,
+                monthlyIncomeTargetCents = 0,
+                monthlyTargetMinutes = 0,
+                payCycleStartDay = 1,
+                payCycleEndDay = 31,
+                holidayPay = holidayPay,
+            )
+
+            val saved = repository.settings.first()
+
+            assertEquals(holidayPay, saved.holidayPay)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
     @Test
     fun profiles_keepIncomeCycleAndTargetsIndependent() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -150,6 +267,7 @@ class SettingsRepositoryTest {
             assertEquals(0, legacy.deductionCents)
             assertEquals(0, legacy.monthlyIncomeTargetCents)
             assertEquals(0, legacy.monthlyTargetMinutes)
+            assertEquals(GoalPeriodMode.NATURAL_MONTH, legacy.goalPeriodMode)
             assertEquals(DayEditorPresentation.HALF, legacy.dayEditorPresentation)
 
             repository.saveIncomeSettings(
@@ -216,6 +334,52 @@ class SettingsRepositoryTest {
             assertEquals(DayEditorPresentation.FULL, workUpdated.dayEditorPresentation)
             assertEquals(3500, workUpdated.hourlyRateCents)
             assertTrue(workUpdated.hasIncomeConfigured)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun goalPeriodModePersistsAcrossRepositoryRecreation() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-goal-period-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val repository = SettingsRepository(store)
+            repository.saveIncomeSettings(
+                mode = IncomeMode.HOURLY,
+                hourlyRateCents = 3_000,
+                monthlySalaryCents = 0,
+                workdayOvertimeMultiplierBp = 150,
+                offdayOvertimeMultiplierBp = 200,
+                fixedAllowanceCents = 0,
+                attendanceBonusCents = 0,
+                mealAllowanceCents = 0,
+                transportAllowanceCents = 0,
+                deductionCents = 0,
+                monthlyIncomeTargetCents = 0,
+                monthlyTargetMinutes = 0,
+                payCycleStartDay = 26,
+                payCycleEndDay = 25,
+                goalPeriodMode = GoalPeriodMode.PAY_CYCLE,
+            )
+
+            assertEquals(
+                GoalPeriodMode.PAY_CYCLE,
+                repository.settings.first().goalPeriodMode,
+            )
+            assertEquals(
+                GoalPeriodMode.PAY_CYCLE,
+                SettingsRepository(store).settings.first().goalPeriodMode,
+            )
         } finally {
             scope.cancel()
             file.delete()
@@ -348,6 +512,39 @@ class SettingsRepositoryTest {
             val saved = repository.settings.first()
             assertEquals(true, saved.onboardingComplete)
             assertEquals(DayEditorPresentation.FULL, saved.dayEditorPresentation)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun saveSetup_persistsIncomeChosenDuringOnboarding() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-setup-income-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val repository = SettingsRepository(store)
+            repository.saveSetup(
+                standardMinutes = 480,
+                workdays = setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY),
+                defaultShift = ShiftType.DAY,
+                incomeMode = IncomeMode.MONTHLY,
+                hourlyRateCents = 3_000,
+                monthlySalaryCents = 800_000,
+            )
+
+            val saved = repository.settings.first()
+            assertEquals(IncomeMode.MONTHLY, saved.incomeMode)
+            assertEquals(3_000, saved.hourlyRateCents)
+            assertEquals(800_000, saved.monthlySalaryCents)
         } finally {
             scope.cancel()
             file.delete()
@@ -723,6 +920,260 @@ class SettingsRepositoryTest {
                 61,
                 repository.settings.first().topBarBackgroundOpacityPercent,
             )
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun quickEntryFeatureSwitches_defaultOffAndPersistAcrossProfiles() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-quick-entry-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val repository = SettingsRepository(store)
+            repository.saveSetup(
+                standardMinutes = 480,
+                workdays = setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY),
+                defaultShift = ShiftType.DAY,
+            )
+            val initial = repository.settings.first()
+            assertEquals(false, initial.recordTemplatesEnabled)
+            assertEquals(false, initial.shiftTemplateApplyEnabled)
+
+            repository.createProfileSettings(
+                profileId = "work-night",
+                source = initial,
+            )
+            repository.switchProfile("work-night")
+            repository.saveRecordTemplatesEnabled(true)
+            repository.saveShiftTemplateApplyEnabled(true)
+
+            val night = repository.settings.first()
+            assertEquals(true, night.recordTemplatesEnabled)
+            assertEquals(true, night.shiftTemplateApplyEnabled)
+
+            repository.switchProfile(DEFAULT_PROFILE_ID)
+            val default = repository.settings.first()
+            assertEquals(true, default.recordTemplatesEnabled)
+            assertEquals(true, default.shiftTemplateApplyEnabled)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun payrollTemplatesAndAutoBackupPersistIndependently() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-planning-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val repository = SettingsRepository(store)
+            repository.saveSetup(
+                standardMinutes = 480,
+                workdays = setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY),
+                defaultShift = ShiftType.DAY,
+            )
+            val settlement = PayrollSettlement(
+                cycleStart = LocalDate.of(2026, 10, 1),
+                cycleEnd = LocalDate.of(2026, 10, 31),
+                expectedPayCents = 500_000,
+                lines = listOf(
+                    PayrollSettlementLine(
+                        label = "基本工资",
+                        amountCents = 500_000,
+                        category = PayrollSettlementLineCategory.REGULAR,
+                    ),
+                ),
+            )
+            val template = RecordTemplate(
+                id = "record-night",
+                name = "夜班",
+                shift = ShiftType.NIGHT,
+                totalMinutes = 480,
+                overtimeMinutes = 60,
+                note = "自动",
+            )
+
+            repository.savePayrollSettlements(listOf(settlement))
+            repository.saveRecordTemplates(listOf(template))
+            repository.saveAutoBackupSettings(
+                enabled = true,
+                directoryUri = "content://tree/backups",
+                intervalDays = 3,
+                retentionCount = 14,
+            )
+            repository.recordAutoBackupResult(
+                success = true,
+                message = "ok",
+                epochMillis = 9_999L,
+            )
+            repository.saveWorkSettings(
+                standardMinutes = 510,
+                workdays = setOf(DayOfWeek.MONDAY, DayOfWeek.SATURDAY),
+                defaultShift = ShiftType.NIGHT,
+                defaultTimeEntryMode = TimeEntryMode.CLOCK,
+                timeRoundingMinutes = 15,
+            )
+
+            val saved = repository.settings.first()
+            assertEquals(listOf(settlement), saved.payrollSettlements)
+            assertEquals(listOf(template), saved.recordTemplates)
+            assertTrue(saved.autoBackupEnabled)
+            assertEquals("content://tree/backups", saved.autoBackupDirectoryUri)
+            assertEquals(3, saved.autoBackupIntervalDays)
+            assertEquals(14, saved.autoBackupRetentionCount)
+            assertEquals(9_999L, saved.autoBackupLastSuccessEpochMillis)
+            assertEquals("", saved.autoBackupLastError)
+            assertEquals(510, saved.standardMinutes)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun themeModePersistsAcrossProfilesAndSurvivesRecreate() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-theme-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            SettingsRepository(store).apply {
+                saveSetup(
+                    standardMinutes = 480,
+                    workdays = setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY),
+                    defaultShift = ShiftType.DAY,
+                )
+                saveThemeMode(ThemeMode.DARK)
+            }
+
+            val recreated = SettingsRepository(store)
+            assertEquals(ThemeMode.DARK, recreated.settings.first().themeMode)
+
+            val first = recreated.settings.first()
+            recreated.createProfileSettings("theme-profile", first)
+            recreated.switchProfile("theme-profile")
+            assertEquals(ThemeMode.DARK, recreated.settings.first().themeMode)
+
+            recreated.saveThemeMode(ThemeMode.LIGHT)
+            recreated.switchProfile(DEFAULT_PROFILE_ID)
+            assertEquals(ThemeMode.LIGHT, recreated.settings.first().themeMode)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun weeklyPaySettingsPersistAlongsideHourlyAndMonthlyAndSurviveRecreate() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-weekly-pay-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            SettingsRepository(store).saveSetup(
+                standardMinutes = 480,
+                workdays = setOf(
+                    DayOfWeek.MONDAY,
+                    DayOfWeek.TUESDAY,
+                    DayOfWeek.WEDNESDAY,
+                    DayOfWeek.THURSDAY,
+                    DayOfWeek.FRIDAY,
+                ),
+                defaultShift = ShiftType.DAY,
+                incomeMode = IncomeMode.WEEKLY,
+                hourlyRateCents = 3_000,
+                monthlySalaryCents = 500_000,
+                weeklySalaryCents = 200_000,
+                weekStartsOn = DayOfWeek.SUNDAY,
+            )
+
+            val recreated = SettingsRepository(store)
+            val saved = recreated.settings.first()
+            assertEquals(IncomeMode.WEEKLY, saved.incomeMode)
+            assertEquals(3_000, saved.hourlyRateCents)
+            assertEquals(500_000, saved.monthlySalaryCents)
+            assertEquals(200_000, saved.weeklySalaryCents)
+            assertEquals(DayOfWeek.SUNDAY, saved.weekStartsOn)
+
+            recreated.saveIncomeSettings(
+                mode = IncomeMode.HOURLY,
+                hourlyRateCents = 3_500,
+                monthlySalaryCents = 600_000,
+                weeklySalaryCents = 210_000,
+                weekStartsOn = DayOfWeek.SATURDAY,
+                workdayOvertimeMultiplierBp = 150,
+                offdayOvertimeMultiplierBp = 200,
+                fixedAllowanceCents = 0,
+                attendanceBonusCents = 0,
+                mealAllowanceCents = 0,
+                transportAllowanceCents = 0,
+                deductionCents = 0,
+                monthlyIncomeTargetCents = 0,
+                monthlyTargetMinutes = 0,
+                payCycleStartDay = 1,
+                payCycleEndDay = 31,
+            )
+
+            val switched = recreated.settings.first()
+            assertEquals(IncomeMode.HOURLY, switched.incomeMode)
+            assertEquals(3_500, switched.hourlyRateCents)
+            assertEquals(600_000, switched.monthlySalaryCents)
+            assertEquals(210_000, switched.weeklySalaryCents)
+            assertEquals(DayOfWeek.SATURDAY, switched.weekStartsOn)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun weeklyPaySettingsDefaultToOffAndMondayWhenKeysAreMissing() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-weekly-default-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val settings = SettingsRepository(store).settings.first()
+
+            assertEquals(0, settings.weeklySalaryCents)
+            assertEquals(DayOfWeek.MONDAY, settings.weekStartsOn)
+            assertEquals(IncomeMode.HOURLY, settings.incomeMode)
         } finally {
             scope.cancel()
             file.delete()

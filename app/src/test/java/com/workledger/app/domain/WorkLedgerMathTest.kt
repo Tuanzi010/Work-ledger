@@ -26,6 +26,20 @@ class WorkLedgerMathTest {
     }
 
     @Test
+    fun customOvertimeAndMultiplier_keepMinuteAndBasisPointPrecision() {
+        assertEquals(75, WorkLedgerMath.parseDurationHoursToMinutes("1.25"))
+        assertEquals(498, WorkLedgerMath.parseDurationHoursToMinutes("8.3"))
+        assertEquals(0, WorkLedgerMath.parseDurationHoursToMinutes("0"))
+        assertNull(WorkLedgerMath.parseDurationHoursToMinutes("-0.5"))
+
+        assertEquals(130, WorkLedgerMath.parseMultiplierToBasisPoints("1.3"))
+        assertEquals(125, WorkLedgerMath.parseMultiplierToBasisPoints("1.25×"))
+        assertEquals(200, WorkLedgerMath.parseMultiplierToBasisPoints("2"))
+        assertNull(WorkLedgerMath.parseMultiplierToBasisPoints("0.99"))
+        assertNull(WorkLedgerMath.parseMultiplierToBasisPoints("5.01"))
+    }
+
+    @Test
     fun formatHours_usesHalfHourNotation() {
         assertEquals("8", WorkLedgerMath.formatHours(480))
         assertEquals("8.5", WorkLedgerMath.formatHours(510))

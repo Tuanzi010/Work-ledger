@@ -2,6 +2,7 @@ package com.workledger.app.domain
 
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 
 /**
  * 桌面小组件的纯文本快照。实际 RemoteViews 和 Compose 预览共用同一套口径，
@@ -12,6 +13,8 @@ data class WidgetSnapshot(
     val todayStatus: String,
     val weekSummary: String,
     val hint: String,
+    val targetLabel: String? = null,
+    val targetProgress: Int = 0,
 ) {
     companion object {
         fun build(
@@ -20,6 +23,7 @@ data class WidgetSnapshot(
             settings: UserSettings,
             profileName: String,
             onboardingComplete: Boolean = true,
+            monthRecords: List<WorkDay> = emptyList(),
         ): WidgetSnapshot {
             if (!onboardingComplete) {
                 return WidgetSnapshot(
@@ -30,9 +34,13 @@ data class WidgetSnapshot(
                 )
             }
 
-            val weekStart = today.minusDays(
-                (today.dayOfWeek.value - DayOfWeek.MONDAY.value).toLong(),
-            )
+            val weekStart = if (settings.incomeMode == IncomeMode.WEEKLY) {
+                settings.payCycleContaining(today).start
+            } else {
+                today.minusDays(
+                    (today.dayOfWeek.value - DayOfWeek.MONDAY.value).toLong(),
+                )
+            }
             val weekRecords = records.filter { record ->
                 !record.date.isBefore(weekStart) && !record.date.isAfter(today)
             }
@@ -42,6 +50,34 @@ data class WidgetSnapshot(
                 .sumOf(WorkDay::totalMinutes)
             val workingDays = weekRecords.count {
                 it.status == DayStatus.WORKING && it.totalMinutes > 0
+            }
+            val goalRange = settings.goalRangeContaining(today)
+            val goalMinutes = monthRecords
+                .filter { record ->
+                    record.status == DayStatus.WORKING &&
+                        goalRange.contains(record.date) &&
+                        !record.date.isAfter(today)
+                }
+                .sumOf(WorkDay::totalMinutes)
+            val targetMinutes = settings.monthlyTargetMinutes
+            val targetProgress = if (targetMinutes > 0) {
+                WorkLedgerMath.completionPercentage(
+                    completed = goalMinutes.toLong(),
+                    target = targetMinutes.toLong(),
+                ).coerceIn(0, 100)
+            } else {
+                0
+            }
+            val targetLabel = if (targetMinutes > 0) {
+                val prefix = when (settings.goalPeriodMode) {
+                    GoalPeriodMode.NATURAL_MONTH -> "本月"
+                    GoalPeriodMode.PAY_CYCLE -> "本周期"
+                }
+                "$prefix ${WorkLedgerMath.formatHoursWithUnit(goalMinutes)} / " +
+                    "${WorkLedgerMath.formatHoursWithUnit(targetMinutes)} · " +
+                    "$targetProgress%"
+            } else {
+                null
             }
 
             val todayText = when {
@@ -71,6 +107,8 @@ data class WidgetSnapshot(
                     WorkLedgerMath.formatHoursWithUnit(weekMinutes)
                 } · 出勤 $workingDays 天",
                 hint = hint,
+                targetLabel = targetLabel,
+                targetProgress = targetProgress,
             )
         }
     }

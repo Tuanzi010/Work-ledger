@@ -33,4 +33,35 @@ class SettingsSearchTest {
         )
         assertTrue(SettingsSearch.search("完全不存在的配置").isEmpty())
     }
+
+    @Test
+    fun autoBackupCanBeFoundByLocalSafAndRotationTerms() {
+        assertEquals(
+            listOf(SettingsSearchId.AUTO_BACKUP),
+            SettingsSearch.search("SAF 轮换").map(SettingsSearchEntry::id),
+        )
+    }
+
+    @Test
+    fun quickEntryFeaturesCanBeFoundAndShareTheirSection() {
+        assertEquals(
+            listOf(
+                SettingsSearchId.RECORD_TEMPLATES,
+                SettingsSearchId.SHIFT_TEMPLATE_APPLY,
+            ),
+            SettingsSearch.search("快捷录入").map(SettingsSearchEntry::id),
+        )
+        assertEquals(
+            listOf(SettingsSearchId.SHIFT_TEMPLATE_APPLY),
+            SettingsSearch.search("套用班次").map(SettingsSearchEntry::id),
+        )
+    }
+
+    @Test
+    fun globalSearchHasItsOwnSettingsEntry() {
+        assertEquals(
+            listOf(SettingsSearchId.GLOBAL_SEARCH),
+            SettingsSearch.search("全库搜索").map(SettingsSearchEntry::id),
+        )
+    }
 }

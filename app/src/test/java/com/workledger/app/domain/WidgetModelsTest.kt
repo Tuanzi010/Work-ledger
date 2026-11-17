@@ -63,6 +63,98 @@ class WidgetModelsTest {
     }
 
     @Test
+    fun monthlyTargetProgressUsesOnlyCurrentMonthRecords() {
+        val records = listOf(
+            day(LocalDate.of(2026, 9, 30), DayStatus.WORKING, 600),
+            day(LocalDate.of(2026, 10, 2), DayStatus.WORKING, 480),
+            day(LocalDate.of(2026, 10, 20), DayStatus.WORKING, 240),
+            day(LocalDate.of(2026, 10, 21), DayStatus.REST, 0),
+        )
+
+        val snapshot = WidgetSnapshot.build(
+            today = LocalDate.of(2026, 10, 21),
+            records = records,
+            monthRecords = records,
+            settings = UserSettings(monthlyTargetMinutes = 1_920),
+            profileName = "我的工作",
+        )
+
+        assertEquals("本月 12h / 32h · 38%", snapshot.targetLabel)
+        assertEquals(38, snapshot.targetProgress)
+    }
+
+    @Test
+    fun payCycleTargetProgressUsesConfiguredCycleAndFutureDatesStayExcluded() {
+        val records = listOf(
+            day(LocalDate.of(2026, 11, 25), DayStatus.WORKING, 240),
+            day(LocalDate.of(2026, 11, 26), DayStatus.WORKING, 120),
+            day(LocalDate.of(2026, 11, 30), DayStatus.WORKING, 180),
+            day(LocalDate.of(2026, 12, 2), DayStatus.WORKING, 300),
+        )
+
+        val snapshot = WidgetSnapshot.build(
+            today = LocalDate.of(2026, 11, 30),
+            records = records,
+            monthRecords = records,
+            settings = UserSettings(
+                goalPeriodMode = GoalPeriodMode.PAY_CYCLE,
+                payCycleStartDay = 26,
+                payCycleEndDay = 25,
+                monthlyTargetMinutes = 600,
+            ),
+            profileName = "我的工作",
+        )
+
+        assertEquals("本周期 5h / 10h · 50%", snapshot.targetLabel)
+        assertEquals(50, snapshot.targetProgress)
+    }
+
+    @Test
+    fun weeklyPayCycleTargetUsesConfiguredWeekStart() {
+        val today = LocalDate.of(2026, 11, 4)
+        val records = listOf(
+            day(LocalDate.of(2026, 10, 31), DayStatus.WORKING, 60),
+            day(LocalDate.of(2026, 11, 1), DayStatus.WORKING, 60),
+            day(LocalDate.of(2026, 11, 2), DayStatus.WORKING, 120),
+            day(today, DayStatus.WORKING, 180),
+            day(LocalDate.of(2026, 11, 7), DayStatus.WORKING, 240),
+        )
+
+        val snapshot = WidgetSnapshot.build(
+            today = today,
+            records = records,
+            monthRecords = records,
+            settings = UserSettings(
+                incomeMode = IncomeMode.WEEKLY,
+                weeklySalaryCents = 500_000,
+                weekStartsOn = java.time.DayOfWeek.SUNDAY,
+                goalPeriodMode = GoalPeriodMode.PAY_CYCLE,
+                monthlyTargetMinutes = 600,
+            ),
+            profileName = "我的工作",
+        )
+
+        assertEquals("本周期 6h / 10h · 60%", snapshot.targetLabel)
+        assertEquals(60, snapshot.targetProgress)
+        assertEquals("本周 6h · 出勤 3 天", snapshot.weekSummary)
+    }
+
+    @Test
+    fun noMonthlyTargetKeepsWidgetHint() {
+        val snapshot = WidgetSnapshot.build(
+            today = monday,
+            records = emptyList(),
+            monthRecords = emptyList(),
+            settings = UserSettings(),
+            profileName = "我的工作",
+        )
+
+        assertEquals(null, snapshot.targetLabel)
+        assertEquals(0, snapshot.targetProgress)
+        assertEquals("点“记一笔”补上今天的工时", snapshot.hint)
+    }
+
+    @Test
     fun quickRecordSourcePicksLatestWorkingDayAndIgnoresFuture() {
         val records = listOf(
             day(monday, DayStatus.WORKING, 480),

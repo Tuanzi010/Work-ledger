@@ -397,6 +397,108 @@ class AppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration6To7_addsCycleCloseoutsAndUniqueVersionIndex() {
+        withDatabase { db ->
+            createVersion6Schema(db)
+            db.execSQL(
+                """
+                INSERT INTO work_days (
+                    profileId, date, status, shift, totalMinutes, regularMinutes,
+                    overtimeMinutes, startMinuteOfDay, endMinuteOfDay,
+                    breakMinutes, timeRoundingMinutes, note, createdAt, updatedAt
+                ) VALUES (
+                    'default', '2026-10-30', 'WORKING', 'DAY', 480, 480,
+                    0, 540, 1020, 60, 5, '升级前记录', 6, 6
+                )
+                """.trimIndent(),
+            )
+
+            AppDatabase.MIGRATION_6_7.migrate(db)
+
+            assertTrue(tableExists(db, "cycle_closeouts"))
+            assertTrue(
+                columnsOf(db, "cycle_closeouts").containsAll(
+                    setOf(
+                        "id",
+                        "profileId",
+                        "cycleStart",
+                        "cycleEnd",
+                        "version",
+                        "expectedPayCents",
+                        "actualPayCents",
+                        "paidDate",
+                        "note",
+                        "linesJson",
+                        "checkItemsJson",
+                        "sourceHashesJson",
+                        "fingerprint",
+                        "engineVersion",
+                        "status",
+                        "closedAt",
+                        "reopenedAt",
+                    ),
+                ),
+            )
+            assertTrue(
+                uniqueIndexExists(
+                    db,
+                    "cycle_closeouts",
+                    "index_cycle_closeouts_profile_cycle_version",
+                ),
+            )
+            assertEquals(1, countOf(db, "work_days"))
+
+            val insert = """
+                INSERT INTO cycle_closeouts (
+                    profileId, cycleStart, cycleEnd, version, expectedPayCents,
+                    actualPayCents, paidDate, note, linesJson, checkItemsJson,
+                    sourceHashesJson, fingerprint, engineVersion, status,
+                    closedAt, reopenedAt
+                ) VALUES (
+                    'default', '2026-10-01', '2026-10-31', 1, 100,
+                    NULL, NULL, '', '[]', '[]', '{}', 'fingerprint', 1,
+                    'CLOSED', 1, NULL
+                )
+            """.trimIndent()
+            db.execSQL(insert)
+            assertTrue(runCatching { db.execSQL(insert) }.isFailure)
+        }
+    }
+
+    @Test
+    fun migration1To7_runsFullChainAndKeepsLegacyData() {
+        withDatabase { db ->
+            createVersion1Schema(db)
+            db.execSQL(
+                """
+                INSERT INTO work_days (
+                    date, status, shift, totalMinutes, regularMinutes,
+                    overtimeMinutes, note, createdAt, updatedAt
+                ) VALUES ('2026-09-30', 'WORKING', 'DAY', 510, NULL, NULL, 'v1 记录', 1, 1)
+                """.trimIndent(),
+            )
+
+            AppDatabase.MIGRATION_1_2.migrate(db)
+            AppDatabase.MIGRATION_2_3.migrate(db)
+            AppDatabase.MIGRATION_3_4.migrate(db)
+            AppDatabase.MIGRATION_4_5.migrate(db)
+            AppDatabase.MIGRATION_5_6.migrate(db)
+            AppDatabase.MIGRATION_6_7.migrate(db)
+
+            db.query(
+                "SELECT profileId, totalMinutes, note FROM work_days WHERE date = '2026-09-30'",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("default", cursor.getString(0))
+                assertEquals(510, cursor.getInt(1))
+                assertEquals("v1 记录", cursor.getString(2))
+            }
+            assertTrue(tableExists(db, "income_adjustments"))
+            assertTrue(tableExists(db, "cycle_closeouts"))
+        }
+    }
+
     private fun withDatabase(block: (SupportSQLiteDatabase) -> Unit) {
         val db = InMemorySupportDatabase.open()
         try {
@@ -514,6 +616,11 @@ class AppDatabaseMigrationTest {
         AppDatabase.MIGRATION_4_5.migrate(db)
     }
 
+    private fun createVersion6Schema(db: SupportSQLiteDatabase) {
+        createVersion5Schema(db)
+        AppDatabase.MIGRATION_5_6.migrate(db)
+    }
+
     private fun columnsOf(db: SupportSQLiteDatabase, table: String): Set<String> {
         val columns = mutableSetOf<String>()
         db.query("PRAGMA table_info($table)").use { cursor ->
@@ -534,6 +641,26 @@ class AppDatabaseMigrationTest {
             exists = cursor.moveToFirst()
         }
         return exists
+    }
+
+    private fun uniqueIndexExists(
+        db: SupportSQLiteDatabase,
+        table: String,
+        index: String,
+    ): Boolean {
+        db.query("PRAGMA index_list($table)").use { cursor ->
+            val nameIndex = cursor.getColumnIndex("name")
+            val uniqueIndex = cursor.getColumnIndex("unique")
+            while (cursor.moveToNext()) {
+                if (
+                    cursor.getString(nameIndex) == index &&
+                    cursor.getInt(uniqueIndex) == 1
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private fun countOf(db: SupportSQLiteDatabase, table: String): Int {

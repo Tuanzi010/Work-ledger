@@ -19,6 +19,7 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 val settings = SettingsRepository(context).settings.first()
                 ReminderScheduler(context).reschedule(settings)
+                AutoBackupScheduler(context).schedule(settings)
                 WorkLedgerWidgetProvider.requestUpdate(context)
             } finally {
                 pendingResult.finish()

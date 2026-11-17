@@ -43,6 +43,7 @@ import com.workledger.app.ui.theme.IosRed
 import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.SystemBackground
+import java.time.DayOfWeek
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,6 +63,16 @@ fun ImportBackupSheet(
 
         IncomeMode.MONTHLY ->
             "月薪 ${WorkLedgerMath.formatMoney(settings.monthlySalaryCents.toLong())}"
+
+        IncomeMode.WEEKLY ->
+            "周薪 ${WorkLedgerMath.formatMoney(settings.weeklySalaryCents.toLong())} · 每周${
+                weekdayLabel(settings.weekStartsOn).removePrefix("周")
+            }开始"
+    }
+    val cycleLabel = if (settings.incomeMode == IncomeMode.WEEKLY) {
+        "每周${weekdayLabel(settings.weekStartsOn).removePrefix("周")}开始 · 固定 7 天"
+    } else {
+        "${settings.payCycleStartDay}–${settings.payCycleEndDay} 日"
     }
 
     MiuixExperimentRoot(enabled = miuixEnabled) {
@@ -165,6 +176,15 @@ fun ImportBackupSheet(
                 )
                 IosDivider(startPadding = 16.dp)
                 BackupDetailRow(
+                    label = "完整性摘要",
+                    value = if (backup.integrity != null) {
+                        "数量校验通过"
+                    } else {
+                        "旧版备份 · 无摘要"
+                    },
+                )
+                IosDivider(startPadding = 16.dp)
+                BackupDetailRow(
                     label = "Schema / 生成时间",
                     value = "v${backup.schemaVersion} · ${formatExportTime(backup.exportedAt)}",
                 )
@@ -177,6 +197,18 @@ fun ImportBackupSheet(
                 BackupDetailRow(
                     label = "本机对比",
                     value = preview.differences.summary(),
+                )
+                IosDivider(startPadding = 16.dp)
+                BackupDetailRow(
+                    label = "设置差异",
+                    value = when {
+                        !preview.differences.settingsChanged -> "与当前一致"
+                        preview.differences.settingsChangeGroups.isEmpty() ->
+                            "有设置变化"
+
+                        else -> preview.differences.settingsChangeGroups
+                            .joinToString(" · ")
+                    },
                 )
             }
 
@@ -224,7 +256,16 @@ fun ImportBackupSheet(
                 IosDivider(startPadding = 16.dp)
                 BackupDetailRow(
                     label = "工资周期",
-                    value = "${settings.payCycleStartDay}–${settings.payCycleEndDay} 日",
+                    value = cycleLabel,
+                )
+                IosDivider(startPadding = 16.dp)
+                BackupDetailRow(
+                    label = "工资结算",
+                    value = if (preview.closeoutCount > 0) {
+                        "${preview.closeoutCount} 个版本"
+                    } else {
+                        "无结算记录"
+                    },
                 )
                 IosDivider(startPadding = 16.dp)
                 BackupDetailRow(
@@ -253,6 +294,11 @@ fun ImportBackupSheet(
                 )
                 IosDivider(startPadding = 16.dp)
                 BackupDetailRow(
+                    label = "目标周期",
+                    value = settings.goalPeriodMode.label,
+                )
+                IosDivider(startPadding = 16.dp)
+                BackupDetailRow(
                     label = "自定义日历",
                     value = buildString {
                         append(
@@ -278,8 +324,7 @@ fun ImportBackupSheet(
                 IosGroup {
                     BackupDetailRow(
                         label = "收入与工资周期",
-                        value = "$incomeLabel · ${settings.payCycleStartDay}–" +
-                            "${settings.payCycleEndDay} 日",
+                        value = "$incomeLabel · $cycleLabel",
                     )
                     IosDivider(startPadding = 16.dp)
                     BackupDetailRow(
@@ -460,4 +505,14 @@ private fun BackupDetailRow(
             textAlign = TextAlign.End,
         )
     }
+}
+
+private fun weekdayLabel(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
+    DayOfWeek.MONDAY -> "周一"
+    DayOfWeek.TUESDAY -> "周二"
+    DayOfWeek.WEDNESDAY -> "周三"
+    DayOfWeek.THURSDAY -> "周四"
+    DayOfWeek.FRIDAY -> "周五"
+    DayOfWeek.SATURDAY -> "周六"
+    DayOfWeek.SUNDAY -> "周日"
 }

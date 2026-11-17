@@ -10,8 +10,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.view.WindowManager
 import android.animation.ValueAnimator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -61,29 +63,42 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.workledger.app.data.BackupCodec
 import com.workledger.app.data.EncryptedBackupCodec
 import com.workledger.app.data.HolidayUpdatePackCodec
+import com.workledger.app.data.ProfileArchiveImportMode
 import com.workledger.app.domain.AppLockMethod
+import com.workledger.app.domain.AppLockDelay
+import com.workledger.app.domain.CalendarOverrideType
 import com.workledger.app.domain.LiquidGlassIntensity
 import com.workledger.app.domain.OpenSourceCatalog
+import com.workledger.app.domain.PendingAction
+import com.workledger.app.domain.PendingItem
+import com.workledger.app.domain.PendingResolution
+import com.workledger.app.domain.ReminderKind
+import com.workledger.app.domain.SettingsSearchId
 import com.workledger.app.domain.SurfaceOpacity
+import com.workledger.app.domain.ThemeMode
 import com.workledger.app.ui.CsvImportPreview
 import com.workledger.app.ui.BackupImportPreview
 import com.workledger.app.ui.AppLockScreen
 import com.workledger.app.ui.BackupPasswordDialog
+import com.workledger.app.ui.RecoveryCodeDialog
 import com.workledger.app.ui.DayDetailSheet
 import com.workledger.app.ui.DayEditorSheet
 import com.workledger.app.ui.DaySaveKey
 import com.workledger.app.ui.DaySheetTarget
 import com.workledger.app.ui.DaySheetTargetKind
+import com.workledger.app.ui.CycleCloseoutScreen
 import com.workledger.app.ui.beginEditing
 import com.workledger.app.ui.kind
 import com.workledger.app.ui.resolveDaySheetTarget
 import com.workledger.app.ui.resolveQuickRecordTarget
 import com.workledger.app.ui.AboutPrivacyScreen
+import com.workledger.app.ui.AutoBackupSettingsScreen
 import com.workledger.app.ui.OpenSourceLicenseDetailScreen
 import com.workledger.app.ui.OpenSourceLicensesScreen
 import com.workledger.app.ui.DataHealthScreen
 import com.workledger.app.ui.ExperimentalSettingsScreen
 import com.workledger.app.ui.FutureDaySheet
+import com.workledger.app.ui.GlobalSearchScreen
 import com.workledger.app.ui.HolidaysScreen
 import com.workledger.app.ui.ImportBackupSheet
 import com.workledger.app.ui.IncomeSettingsScreen
@@ -99,9 +114,13 @@ import com.workledger.app.ui.LocalLiquidGlassRenderQuality
 import com.workledger.app.ui.LocalBottomBarBackgroundOpacity
 import com.workledger.app.ui.MainTab
 import com.workledger.app.ui.ProfileRoute
+import com.workledger.app.ui.ProfileArchiveImportPreview
+import com.workledger.app.ui.ProfileArchiveImportSheet
 import com.workledger.app.ui.ProfileScreen
 import com.workledger.app.ui.ProjectAboutScreen
+import com.workledger.app.ui.PendingItemsSheet
 import com.workledger.app.ui.RecordSearchScreen
+import com.workledger.app.ui.RecordTemplatesScreen
 import com.workledger.app.ui.ReminderSettingsScreen
 import com.workledger.app.ui.SecuritySettingsScreen
 import com.workledger.app.ui.SettingsCenterScreen
@@ -125,14 +144,18 @@ import com.workledger.app.ui.theme.LocalReduceMotion
 import com.workledger.app.domain.WidgetSnapshot
 import com.workledger.app.domain.latestQuickRecordSource
 import com.workledger.app.domain.ReportExport
+import com.workledger.app.domain.SettlementExport
 import com.workledger.app.domain.WorkReport
 import com.workledger.app.domain.WorkProfile
 import com.workledger.app.domain.shouldAutoPromptBiometric
+import com.workledger.app.domain.shouldRelockAfterBackground
 import com.workledger.app.ui.theme.SystemBackground
 import com.workledger.app.ui.theme.WorkLedgerMotion
 import com.workledger.app.ui.theme.WorkLedgerTheme
 import com.workledger.app.ui.theme.resolveReduceMotion
 import com.workledger.app.reminder.ReminderScheduler
+import com.workledger.app.reminder.AutoBackupScheduler
+import com.workledger.app.reminder.ReminderNotifications
 import com.workledger.app.security.BiometricUnlock
 import com.workledger.app.widget.WorkLedgerWidgetProvider
 import kotlinx.coroutines.Dispatchers
@@ -149,44 +172,103 @@ private const val MAX_HOLIDAY_PACK_CHARS = HolidayUpdatePackCodec.MAX_PACK_CHARS
 
 private class TextTooLargeException : IOException()
 
+private data class LaunchEvent(
+    val id: Long,
+    val quickRecord: Boolean,
+    val destination: String?,
+    val recordDayOffset: Int = 0,
+)
+
 class MainActivity : ComponentActivity() {
     private var preferredRefreshRateHz: Float? = null
+    private var launchEventId = 0L
+    private var launchEvent by mutableStateOf<LaunchEvent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         preferredRefreshRateHz = enableHighestRefreshRate()
 
-        val quickRecordOnLaunch =
-            intent?.getBooleanExtra(EXTRA_QUICK_RECORD, false) == true
+        dispatchLaunch(intent)
         val container = (application as WorkLedgerApplication).container
         setContent {
-            WorkLedgerTheme {
-                val viewModel: WorkLedgerViewModel = viewModel(
-                    factory = WorkLedgerViewModel.Factory(container),
-                )
+            val viewModel: WorkLedgerViewModel = viewModel(
+                factory = WorkLedgerViewModel.Factory(container),
+            )
+            val themeState by viewModel.uiState.collectAsStateWithLifecycle()
+            WorkLedgerTheme(
+                dynamicColorEnabled =
+                    themeState?.settings?.dynamicColorEnabled == true,
+                themeMode = themeState?.settings?.themeMode ?: ThemeMode.SYSTEM,
+            ) {
                 WorkLedgerRoot(
                     viewModel = viewModel,
-                    quickRecordOnLaunch = quickRecordOnLaunch,
+                    launchEvent = launchEvent,
+                    onLaunchEventConsumed = { launchEvent = null },
                     refreshRateHz = preferredRefreshRateHz,
                 )
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchLaunch(intent)
+    }
+
+    internal fun dispatchLaunchForTest(intent: Intent?) {
+        dispatchLaunch(intent)
+    }
+
+    private fun dispatchLaunch(intent: Intent?) {
+        val quickRecord =
+            intent?.getBooleanExtra(EXTRA_QUICK_RECORD, false) == true
+        val shortcutTarget = shortcutTargetForAction(intent?.action)
+        val destination = intent?.getStringExtra(EXTRA_DESTINATION)
+            ?: when (shortcutTarget) {
+                ShortcutTarget.STATISTICS -> DESTINATION_STATISTICS
+                else -> null
+            }
+        val resolvedQuickRecord = quickRecord ||
+            shortcutTarget == ShortcutTarget.TODAY_RECORD ||
+            shortcutTarget == ShortcutTarget.YESTERDAY_RECORD
+        if (!resolvedQuickRecord && destination.isNullOrBlank()) return
+        launchEvent = LaunchEvent(
+            id = ++launchEventId,
+            quickRecord = resolvedQuickRecord,
+            destination = destination,
+            recordDayOffset = when (shortcutTarget) {
+                ShortcutTarget.YESTERDAY_RECORD -> -1
+                else -> intent?.getIntExtra(EXTRA_RECORD_DAY_OFFSET, 0) ?: 0
+            },
+        )
+    }
+
     companion object {
         const val EXTRA_QUICK_RECORD = "com.workledger.app.extra.QUICK_RECORD"
+        const val EXTRA_DESTINATION = "com.workledger.app.extra.DESTINATION"
+        const val EXTRA_RECORD_DAY_OFFSET = "com.workledger.app.extra.RECORD_DAY_OFFSET"
+        const val DESTINATION_STATISTICS = "statistics"
+        const val DESTINATION_SETTINGS = "settings"
+        const val ACTION_SHORTCUT_TODAY = "com.workledger.app.action.SHORTCUT_TODAY"
+        const val ACTION_SHORTCUT_YESTERDAY = "com.workledger.app.action.SHORTCUT_YESTERDAY"
+        const val ACTION_SHORTCUT_STATISTICS = "com.workledger.app.action.SHORTCUT_STATISTICS"
     }
 }
 
 @Composable
 private fun WorkLedgerRoot(
     viewModel: WorkLedgerViewModel,
-    quickRecordOnLaunch: Boolean,
+    launchEvent: LaunchEvent?,
+    onLaunchEventConsumed: () -> Unit,
     refreshRateHz: Float?,
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val autoBackupScheduler = remember(context) {
+        AutoBackupScheduler(context)
+    }
     val activityManager = remember(context) {
         context.getSystemService(ActivityManager::class.java)
     }
@@ -195,8 +277,13 @@ private fun WorkLedgerRoot(
     }
     val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val daySuggestion by viewModel.daySuggestion.collectAsStateWithLifecycle()
+    val closeoutScreenState by viewModel.closeoutScreenState
+        .collectAsStateWithLifecycle()
     val pendingDaySaves by viewModel.pendingDaySaves.collectAsStateWithLifecycle()
     val settingsSaveState by viewModel.settingsSaveState.collectAsStateWithLifecycle()
+    val autoBackupRunning by viewModel.autoBackupRunning
+        .collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var activeDaySheetKindName by rememberSaveable { mutableStateOf<String?>(null) }
     var activeDaySheetDateText by rememberSaveable { mutableStateOf<String?>(null) }
@@ -204,6 +291,7 @@ private fun WorkLedgerRoot(
     var profileRouteName by rememberSaveable { mutableStateOf(ProfileRoute.HOME.name) }
     var profileBackStackNames by rememberSaveable { mutableStateOf("") }
     var statisticsRouteName by rememberSaveable { mutableStateOf(StatisticsRoute.HOME.name) }
+    var showPendingItemsSheet by rememberSaveable { mutableStateOf(false) }
     var recordBatchBarVisible by remember { mutableStateOf(false) }
     var editingTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
     var creatingTemplate by rememberSaveable { mutableStateOf(false) }
@@ -216,6 +304,7 @@ private fun WorkLedgerRoot(
     var pendingCsvContent by remember { mutableStateOf<String?>(null) }
     var pendingBackupContent by remember { mutableStateOf<String?>(null) }
     var pendingBackupWasEncrypted by remember { mutableStateOf(false) }
+    var pendingProfileArchiveContent by remember { mutableStateOf<String?>(null) }
     var pendingDiagnosticContent by remember { mutableStateOf<String?>(null) }
     var pendingPdfBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pendingImageBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -223,16 +312,20 @@ private fun WorkLedgerRoot(
     var pendingHolidayPackContent by remember { mutableStateOf<String?>(null) }
     var csvImportPreview by remember { mutableStateOf<CsvImportPreview?>(null) }
     var backupImportPreview by remember { mutableStateOf<BackupImportPreview?>(null) }
+    var profileArchiveImportPreview by remember {
+        mutableStateOf<ProfileArchiveImportPreview?>(null)
+    }
     var pendingEncryptedImport by remember {
         mutableStateOf<EncryptedBackupFile?>(null)
     }
     var showEncryptedExportDialog by rememberSaveable { mutableStateOf(false) }
     var sessionUnlocked by remember { mutableStateOf(false) }
+    var backgroundedAtElapsed by remember { mutableStateOf<Long?>(null) }
     var lockError by remember { mutableStateOf<String?>(null) }
+    var pendingRecoveryCode by remember { mutableStateOf<String?>(null) }
     var biometricAutoAttempted by remember { mutableStateOf(false) }
     var biometricInFlight by remember { mutableStateOf(false) }
     var lockGeneration by remember { mutableIntStateOf(0) }
-    var quickLaunchConsumed by rememberSaveable { mutableStateOf(false) }
     var quickPrefillDate by rememberSaveable { mutableStateOf<String?>(null) }
     var notificationsEnabled by remember {
         mutableStateOf(
@@ -253,6 +346,16 @@ private fun WorkLedgerRoot(
         ?: StatisticsRoute.HOME
     val appLockConfig by viewModel.appLockConfig.collectAsStateWithLifecycle()
     val appLockVisible = appLockConfig.isActive && !sessionUnlocked
+    val hideRecentsPreview = appLockConfig.isActive && appLockConfig.hideInRecents
+
+    LaunchedEffect(hideRecentsPreview, activity) {
+        val window = activity?.window ?: return@LaunchedEffect
+        if (hideRecentsPreview) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
 
     fun currentProfilePageKey(): String = buildString {
         append("page:profile:")
@@ -344,16 +447,38 @@ private fun WorkLedgerRoot(
         // 系统生物识别弹窗可能短暂触发 ON_STOP，此时不要把刚启动的认证
         // 误判为重新进入应用，避免弹窗循环。
         if (appLockConfig.isActive && !biometricInFlight) {
-            sessionUnlocked = false
-            lockError = null
-            biometricAutoAttempted = false
-            lockGeneration++
+            backgroundedAtElapsed = SystemClock.elapsedRealtime()
+            if (appLockConfig.autoLockDelay == AppLockDelay.IMMEDIATE) {
+                sessionUnlocked = false
+                lockError = null
+                biometricAutoAttempted = false
+                lockGeneration++
+            }
             // 不在锁屏后面保留详情或导入确认，避免返回时短暂露出收入数据。
             dismissDaySheet()
             csvImportPreview = null
             backupImportPreview = null
             pendingEncryptedImport = null
         }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val startedAt = backgroundedAtElapsed
+        if (
+            startedAt != null &&
+            appLockConfig.isActive &&
+            shouldRelockAfterBackground(
+                delay = appLockConfig.autoLockDelay,
+                backgroundedAtElapsedMillis = startedAt,
+                nowElapsedMillis = SystemClock.elapsedRealtime(),
+            )
+        ) {
+            sessionUnlocked = false
+            lockError = null
+            biometricAutoAttempted = false
+            lockGeneration++
+        }
+        backgroundedAtElapsed = null
     }
 
     BackHandler(
@@ -416,6 +541,34 @@ private fun WorkLedgerRoot(
         }
     }
 
+    val autoBackupDirectoryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri == null) {
+            scope.launch {
+                snackbarHostState.showSnackbar("已取消选择备份目录")
+            }
+        } else {
+            val permissionTaken = runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }.isSuccess
+            viewModel.updateAutoBackupDirectory(uri.toString())
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    if (permissionTaken) {
+                        "已选择自动备份目录"
+                    } else {
+                        "目录已选择，重启后若无法写入请重新选择"
+                    },
+                )
+            }
+        }
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri ->
@@ -473,6 +626,33 @@ private fun WorkLedgerRoot(
                     } else {
                         if (wasEncrypted) "加密备份失败，文件未写入" else "完整备份失败，文件未写入"
                     },
+                )
+            }
+        }
+    }
+
+    val profileArchiveExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val content = pendingProfileArchiveContent
+        pendingProfileArchiveContent = null
+        when {
+            uri == null -> scope.launch {
+                snackbarHostState.showSnackbar("已取消导出工作档案")
+            }
+
+            content == null -> scope.launch {
+                snackbarHostState.showSnackbar("工作档案内容已失效，请重试")
+            }
+
+            else -> scope.launch {
+                val error = runCatching {
+                    withContext(Dispatchers.IO) {
+                        writeText(context.contentResolver, uri, content)
+                    }
+                }.exceptionOrNull()
+                snackbarHostState.showSnackbar(
+                    if (error == null) "工作档案已导出" else "工作档案导出失败，文件未写入",
                 )
             }
         }
@@ -663,6 +843,44 @@ private fun WorkLedgerRoot(
         }
     }
 
+    val profileArchiveImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) {
+            scope.launch {
+                snackbarHostState.showSnackbar("已取消导入工作档案")
+            }
+        } else {
+            scope.launch {
+                val loaded = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val name = queryDisplayName(context, uri, "所选工作档案")
+                        val text = readText(
+                            context.contentResolver,
+                            uri,
+                            MAX_BACKUP_CONTAINER_CHARS,
+                        )
+                        name to text
+                    }
+                }
+                loaded.onSuccess { (name, text) ->
+                    viewModel.previewProfileArchiveImport(
+                        sourceName = name,
+                        text = text,
+                        sourceSizeBytes = text.toByteArray(Charsets.UTF_8).size.toLong(),
+                    )
+                }.onFailure { error ->
+                    val message = if (error is TextTooLargeException) {
+                        "工作档案文件超过 16 MB"
+                    } else {
+                        "读取工作档案失败，请确认文件可用"
+                    }
+                    snackbarHostState.showSnackbar(message)
+                }
+            }
+        }
+    }
+
     // 节假日更新包：只在用户主动选择文件时读取，应用自身不访问网络。
     val holidayPackImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -789,6 +1007,16 @@ private fun WorkLedgerRoot(
                     showMessage("已恢复 ${event.date.monthValue}月${event.date.dayOfMonth}日的记录")
                 }
 
+                is LedgerEvent.NoAttendanceConfirmed -> {
+                    showUndoMessage("已将 ${event.records.size} 天确认无出勤") {
+                        viewModel.undoNoAttendance(event.records)
+                    }
+                }
+
+                is LedgerEvent.NoAttendanceRestored -> {
+                    showMessage("已撤销 ${event.count} 天确认")
+                }
+
                 is LedgerEvent.RecordsBatchUpdated -> {
                     showMessage(event.message)
                 }
@@ -811,17 +1039,29 @@ private fun WorkLedgerRoot(
                 is LedgerEvent.CsvImportReview -> csvImportPreview = event.preview
 
                 is LedgerEvent.CsvImported -> {
-                    val skipped = event.skippedRows
-                        .takeIf { it > 0 }
-                        ?.let { "，跳过 $it 行" }
-                        .orEmpty()
-                    showMessage("已导入 ${event.importedDays} 天记录$skipped")
+                    val message = buildString {
+                        append("已导入 ${event.importedDays} 天记录")
+                        if (event.overwriteDays > 0) append("，覆盖 ${event.overwriteDays} 天")
+                        val skipped = event.skippedRows + event.sameDays
+                        if (skipped > 0) append("，跳过 $skipped 天")
+                        if (event.invalidRows > 0) append("，无效 ${event.invalidRows} 行")
+                    }
+                    if (event.undoAvailable) {
+                        showUndoMessage(message) { viewModel.undoLastRestore() }
+                    } else {
+                        showMessage(message)
+                    }
                 }
 
                 is LedgerEvent.BackupExportReady -> {
                     pendingBackupContent = event.content
                     pendingBackupWasEncrypted = event.encrypted
                     backupExportLauncher.launch(event.suggestedName)
+                }
+
+                is LedgerEvent.ProfileArchiveExportReady -> {
+                    pendingProfileArchiveContent = event.content
+                    profileArchiveExportLauncher.launch(event.suggestedName)
                 }
 
                 is LedgerEvent.DiagnosticReady -> {
@@ -833,32 +1073,62 @@ private fun WorkLedgerRoot(
                     backupImportPreview = event.preview
                 }
 
+                is LedgerEvent.ProfileArchiveImportReview -> {
+                    profileArchiveImportPreview = event.preview
+                }
+
                 is LedgerEvent.BackupImported -> {
                     dismissDaySheet()
                     quickPrefillDate = null
                     backupImportPreview = null
                     resetProfileRoute()
-                    if (event.settingsOnly) {
-                        showMessage("设置已恢复，工时记录保持不变")
+                    val message = if (event.settingsOnly) {
+                        "设置已恢复，工时记录保持不变"
                     } else {
-                        showMessage(
-                            buildString {
-                                append(
-                                    "已恢复 ${event.recordCount} 天记录与 " +
-                                        "${event.templateCount} 个班次模板",
-                                )
-                                if (event.overrideCount > 0) {
-                                    append(" · 自定义日历 ${event.overrideCount} 条")
-                                }
-                                if (event.holidayCount > 0) {
-                                    append(" · 节假日 ${event.holidayCount} 条")
-                                }
-                            },
-                        )
+                        buildString {
+                            append(
+                                "已恢复 ${event.recordCount} 天记录与 " +
+                                    "${event.templateCount} 个班次模板",
+                            )
+                            if (event.overrideCount > 0) {
+                                append(" · 自定义日历 ${event.overrideCount} 条")
+                            }
+                            if (event.holidayCount > 0) {
+                                append(" · 节假日 ${event.holidayCount} 条")
+                            }
+                            if (event.closeoutCount > 0) {
+                                append(" · 结算 ${event.closeoutCount} 个版本")
+                            }
+                        }
+                    }
+                    if (event.undoAvailable) {
+                        showUndoMessage(message) { viewModel.undoLastRestore() }
+                    } else {
+                        showMessage(message)
                     }
                 }
 
+                is LedgerEvent.ProfileArchiveImported -> {
+                    profileArchiveImportPreview = null
+                    resetProfileRoute(ProfileRoute.PROFILES)
+                    if (event.mode == ProfileArchiveImportMode.REPLACE_CURRENT) {
+                        showUndoMessage("已替换工作档案 ${event.profileName}") {
+                            viewModel.undoProfileArchiveImport()
+                        }
+                    } else {
+                        showMessage("已新建并导入工作档案 ${event.profileName}")
+                    }
+                }
+
+                LedgerEvent.RestoreUndone -> showMessage("已撤销恢复，原有数据已回来")
+                LedgerEvent.CsvImportUndone -> showMessage("已撤销导入，原有记录已回来")
+                LedgerEvent.ProfileArchiveImportUndone -> showMessage("已撤销工作档案导入")
+
                 is LedgerEvent.SettingsSaveSucceeded -> showMessage(event.message)
+
+                is LedgerEvent.AppLockRecoveryCodeGenerated -> {
+                    pendingRecoveryCode = event.code
+                }
 
                 is LedgerEvent.ShiftTemplateSaved -> {
                     resetProfileRoute(ProfileRoute.SHIFT_TEMPLATES)
@@ -929,6 +1199,30 @@ private fun WorkLedgerRoot(
                     showMessage("已删除${event.typeLabel}")
                 }
 
+                is LedgerEvent.PayrollSettlementSaved -> {
+                    showMessage("已冻结 ${event.label} 的工资结算")
+                }
+
+                is LedgerEvent.CycleCloseoutSaved -> {
+                    showMessage("已结算 ${event.label}")
+                }
+
+                is LedgerEvent.CycleCloseoutReopened -> {
+                    showMessage("${event.label} 已重新打开")
+                }
+
+                is LedgerEvent.RecordTemplateSaved -> {
+                    showMessage("已保存记录模板“${event.name}”")
+                }
+
+                is LedgerEvent.RecordTemplateDeleted -> {
+                    showMessage("已删除记录模板“${event.name}”")
+                }
+
+                is LedgerEvent.AutoBackupCompleted -> {
+                    showMessage(event.message)
+                }
+
                 is LedgerEvent.Error -> {
                     showMessage(event.message)
                 }
@@ -937,6 +1231,17 @@ private fun WorkLedgerRoot(
     }
 
     val state = uiState
+    val autoBackupSettings = state?.settings
+    LaunchedEffect(
+        autoBackupSettings?.autoBackupEnabled,
+        autoBackupSettings?.autoBackupDirectoryUri,
+        autoBackupSettings?.autoBackupIntervalDays,
+        autoBackupSettings?.autoBackupLastSuccessEpochMillis,
+    ) {
+        if (autoBackupSettings != null) {
+            autoBackupScheduler.schedule(autoBackupSettings)
+        }
+    }
     val activeDaySheetKind = activeDaySheetKindName
         ?.let { name -> runCatching { DaySheetTargetKind.valueOf(name) }.getOrNull() }
     val activeDaySheetDate = activeDaySheetDateText
@@ -968,6 +1273,116 @@ private fun WorkLedgerRoot(
 
         null -> null
     }
+
+    val currentState = state
+    LaunchedEffect(
+        activeDaySheetKind,
+        activeDaySheetDate,
+        currentState?.today,
+        currentState?.selectedMonth,
+        currentState?.activeProfileId,
+    ) {
+        val targetDate = activeDaySheetDate
+        val canSuggest = activeDaySheetKind == DaySheetTargetKind.NEW &&
+            targetDate != null &&
+            currentState != null &&
+            targetDate == currentState.today &&
+            currentState.selectedMonth == YearMonth.from(currentState.today)
+        if (canSuggest) {
+            viewModel.loadDaySuggestion(targetDate)
+        } else {
+            viewModel.clearDaySuggestion()
+        }
+    }
+
+    LaunchedEffect(
+        statisticsRoute,
+        selectedTab,
+        currentState?.activeProfileId,
+        currentState?.selectedMonth,
+        currentState?.calendarOverrides,
+    ) {
+        if (
+            selectedTab == MainTab.STATISTICS &&
+            statisticsRoute == StatisticsRoute.CLOSE_OUT
+        ) {
+            viewModel.loadCloseoutScreen()
+        } else {
+            viewModel.closeCloseoutScreen()
+        }
+    }
+
+    fun handlePendingItem(item: PendingItem) {
+        val current = state ?: return
+        showPendingItemsSheet = false
+        when (item.action) {
+            PendingAction.EDIT_DAY -> {
+                val date = item.date ?: return
+                viewModel.selectDate(date)
+                val closeoutRecord = closeoutScreenState
+                    ?.recordsByDate
+                    ?.get(date)
+                val record = closeoutRecord
+                    ?: current.recordsByDate[date]
+                    ?: current.todayRecord?.takeIf { it.date == date }
+                openDaySheet(
+                    if (record == null) {
+                        DaySheetTarget.New(date)
+                    } else {
+                        DaySheetTarget.Edit(date, record)
+                    },
+                )
+            }
+
+            PendingAction.OPEN_INCOME -> {
+                selectedTabName = MainTab.PROFILE.name
+                resetProfileRoute(ProfileRoute.INCOME)
+            }
+
+            PendingAction.OPEN_CLOSEOUT -> {
+                selectedTabName = MainTab.STATISTICS.name
+                statisticsRouteName = StatisticsRoute.CLOSE_OUT.name
+            }
+
+            PendingAction.OPEN_BACKUP -> {
+                selectedTabName = MainTab.PROFILE.name
+                resetProfileRoute(ProfileRoute.AUTO_BACKUP)
+            }
+
+            PendingAction.OPEN_CALENDAR -> {
+                selectedTabName = MainTab.PROFILE.name
+                resetProfileRoute(ProfileRoute.HOLIDAYS)
+            }
+        }
+    }
+
+    fun resolvePendingItem(item: PendingItem, resolution: PendingResolution) {
+        val date = item.date ?: return
+        when (resolution) {
+            PendingResolution.MAKEUP_WORK -> {
+                showPendingItemsSheet = false
+                viewModel.saveCalendarOverride(
+                    date = date,
+                    type = CalendarOverrideType.MAKEUP_WORK,
+                    note = "结算检查直接处理",
+                )
+            }
+
+            PendingResolution.MARK_REST -> {
+                showPendingItemsSheet = false
+                viewModel.saveCalendarOverride(
+                    date = date,
+                    type = CalendarOverrideType.REST,
+                    note = "结算检查直接处理",
+                )
+            }
+
+            PendingResolution.EDIT_RECORD -> {
+                handlePendingItem(item.copy(action = PendingAction.EDIT_DAY))
+            }
+        }
+    }
+
     var systemAnimationsEnabled by remember {
         mutableStateOf(ValueAnimator.areAnimatorsEnabled())
     }
@@ -991,30 +1406,68 @@ private fun WorkLedgerRoot(
         }
     }
 
-    LaunchedEffect(state?.settings?.onboardingComplete, quickRecordOnLaunch) {
-        val current = state ?: return@LaunchedEffect
+    LaunchedEffect(
+        state?.settings?.onboardingComplete,
+        launchEvent?.id,
+        appLockConfig.loaded,
+        appLockConfig.isActive,
+        sessionUnlocked,
+    ) {
         if (
-            quickRecordOnLaunch &&
-            !quickLaunchConsumed &&
-            current.settings.onboardingComplete
+            !shortcutMayRoute(
+                appLockLoaded = appLockConfig.loaded,
+                appLockActive = appLockConfig.isActive,
+                sessionUnlocked = sessionUnlocked,
+            )
         ) {
-            quickLaunchConsumed = true
-            if (current.selectedMonth != YearMonth.from(current.today)) {
-                viewModel.goToToday()
+            return@LaunchedEffect
+        }
+        val current = state ?: return@LaunchedEffect
+        val event = launchEvent ?: return@LaunchedEffect
+        if (event.quickRecord && current.settings.onboardingComplete) {
+            if (activeDaySheetKindName != null) {
+                showMessage("当前记录尚未保存，请先关闭或保存后再使用快捷方式")
+                onLaunchEventConsumed()
+                return@LaunchedEffect
             }
-            viewModel.selectDate(current.today)
+            val targetDate = current.today.plusDays(event.recordDayOffset.toLong())
+            val targetRecord = if (YearMonth.from(targetDate) == current.selectedMonth) {
+                current.recordsByDate[targetDate] ?: if (targetDate == current.today) {
+                    current.todayRecord
+                } else {
+                    null
+                }
+            } else {
+                viewModel.findDayRecord(targetDate)
+            }
+            viewModel.selectDate(targetDate)
             selectedTabName = MainTab.RECORD.name
             resetProfileRoute()
             statisticsRouteName = StatisticsRoute.HOME.name
             openDaySheet(
                 resolveQuickRecordTarget(
-                    date = current.today,
-                    record = current.recordsByDate[current.today]
-                        ?: current.todayRecord,
+                    date = targetDate,
+                    record = targetRecord,
                 ),
             )
-            quickPrefillDate = current.today.toString()
+            quickPrefillDate = targetDate.toString()
         }
+        when (event.destination) {
+            MainActivity.DESTINATION_STATISTICS -> {
+                dismissDaySheet()
+                selectedTabName = MainTab.STATISTICS.name
+                resetProfileRoute()
+                statisticsRouteName = StatisticsRoute.HOME.name
+            }
+
+            MainActivity.DESTINATION_SETTINGS -> {
+                dismissDaySheet()
+                selectedTabName = MainTab.PROFILE.name
+                statisticsRouteName = StatisticsRoute.HOME.name
+                resetProfileRoute(ProfileRoute.SETTINGS)
+            }
+        }
+        onLaunchEventConsumed()
     }
 
     val showingProfileSubpage =
@@ -1102,6 +1555,9 @@ private fun WorkLedgerRoot(
                 !appLockConfig.loaded -> LoadingScreen()
                 state == null -> LoadingScreen()
                 !state.settings.onboardingComplete -> SetupScreen(
+                    dynamicColorEnabled = state.settings.dynamicColorEnabled,
+                    onDynamicColorEnabledChange =
+                        viewModel::updateDynamicColorEnabled,
                     onComplete = viewModel::completeSetup,
                 )
 
@@ -1195,11 +1651,12 @@ private fun WorkLedgerRoot(
                                     selectedTabName = MainTab.PROFILE.name
                                     openProfileRoute(ProfileRoute.INCOME)
                                 },
-                                onOpenIncomeAdjustments = {
-                                    selectedTabName = MainTab.PROFILE.name
-                                    openProfileRoute(
-                                        ProfileRoute.INCOME_ADJUSTMENTS,
-                                    )
+                                onOpenCloseout = {
+                                    statisticsRouteName =
+                                        StatisticsRoute.CLOSE_OUT.name
+                                },
+                                onOpenPending = {
+                                    showPendingItemsSheet = true
                                 },
                                 onOpenRecords = {
                                     viewModel.prepareRecordSearch(state.selectedMonth)
@@ -1207,6 +1664,57 @@ private fun WorkLedgerRoot(
                                 },
                                 onOpenReports = {
                                     statisticsRouteName = StatisticsRoute.REPORTS.name
+                                },
+                            )
+
+                            StatisticsRoute.CLOSE_OUT -> CycleCloseoutScreen(
+                                screen = closeoutScreenState,
+                                onBack = {
+                                    statisticsRouteName = StatisticsRoute.HOME.name
+                                },
+                                onOpenIncome = {
+                                    selectedTabName = MainTab.PROFILE.name
+                                    resetProfileRoute(ProfileRoute.INCOME)
+                                },
+                                onOpenPending = {
+                                    showPendingItemsSheet = true
+                                },
+                                onOpenPendingItem = ::handlePendingItem,
+                                onOpenToday = {
+                                    val today = state.today
+                                    viewModel.goToToday()
+                                    openDaySheet(
+                                        resolveDaySheetTarget(
+                                            date = today,
+                                            today = today,
+                                            record = state.recordsByDate[today]
+                                                ?: state.todayRecord,
+                                        ),
+                                    )
+                                },
+                                onOpenDay = { date ->
+                                    val record = closeoutScreenState
+                                        ?.recordsByDate
+                                        ?.get(date)
+                                        ?: state.recordsByDate[date]
+                                    openDaySheet(
+                                        if (record == null) {
+                                            DaySheetTarget.New(date)
+                                        } else {
+                                            DaySheetTarget.Edit(date, record)
+                                        },
+                                    )
+                                },
+                                onConfirm = viewModel::confirmCycleCloseout,
+                                onReopen = viewModel::reopenCycleCloseout,
+                                onRecordActual =
+                                    viewModel::recordCycleCloseoutActual,
+                                onSelectCycle = viewModel::selectCloseoutCycle,
+                                onExport = { closeout ->
+                                    pendingCsvContent = SettlementExport.csv(closeout)
+                                    exportLauncher.launch(
+                                        SettlementExport.suggestedFileName(closeout),
+                                    )
                                 },
                             )
 
@@ -1354,6 +1862,19 @@ private fun WorkLedgerRoot(
                                 },
                                 onReduceMotionChanged =
                                     viewModel::updateReduceMotion,
+                                onThemeModeChanged = viewModel::updateThemeMode,
+                                onDynamicColorChanged =
+                                    viewModel::updateDynamicColorEnabled,
+                                onRecordTemplatesEnabledChanged =
+                                    viewModel::updateRecordTemplatesEnabled,
+                                onShiftTemplateApplyEnabledChanged =
+                                    viewModel::updateShiftTemplateApplyEnabled,
+                                onOpenRecordTemplates = {
+                                    openProfileRoute(
+                                        ProfileRoute.RECORD_TEMPLATES,
+                                        parent = ProfileRoute.SETTINGS,
+                                    )
+                                },
                                 onOpenProfiles = {
                                     openProfileRoute(
                                         ProfileRoute.PROFILES,
@@ -1375,6 +1896,12 @@ private fun WorkLedgerRoot(
                                 onOpenDataHealth = {
                                     openProfileRoute(
                                         ProfileRoute.DATA_HEALTH,
+                                        parent = ProfileRoute.SETTINGS,
+                                    )
+                                },
+                                onOpenAutoBackup = {
+                                    openProfileRoute(
+                                        ProfileRoute.AUTO_BACKUP,
                                         parent = ProfileRoute.SETTINGS,
                                     )
                                 },
@@ -1403,7 +1930,188 @@ private fun WorkLedgerRoot(
                                         parent = ProfileRoute.SETTINGS,
                                     )
                                 },
+                                onOpenIncome = {
+                                    openProfileRoute(
+                                        ProfileRoute.INCOME,
+                                        parent = ProfileRoute.SETTINGS,
+                                    )
+                                },
+                                onOpenGlobalSearch = {
+                                    openProfileRoute(
+                                        ProfileRoute.GLOBAL_SEARCH,
+                                        parent = ProfileRoute.SETTINGS,
+                                    )
+                                },
                             )
+
+                            ProfileRoute.GLOBAL_SEARCH -> {
+                                val searchRecords by viewModel.archiveRecords
+                                    .collectAsStateWithLifecycle()
+                                GlobalSearchScreen(
+                                    records = searchRecords,
+                                    settings = state.settings,
+                                    shiftTemplates = state.shiftTemplates,
+                                    onBack = ::closeProfileSubpage,
+                                    onRecordClick = { record ->
+                                        viewModel.selectDate(record.date)
+                                        openDaySheet(
+                                            DaySheetTarget.Detail(
+                                                date = record.date,
+                                                record = record,
+                                            ),
+                                        )
+                                    },
+                                    onSettingClick = { target ->
+                                        when (target) {
+                                            SettingsSearchId.REDUCE_MOTION,
+                                            SettingsSearchId.THEME_MODE,
+                                            SettingsSearchId.DYNAMIC_COLOR,
+                                            SettingsSearchId.REFRESH_RATE,
+                                            SettingsSearchId.GLOBAL_SEARCH,
+                                            -> {
+                                                profileRouteName =
+                                                    ProfileRoute.SETTINGS.name
+                                                profileBackStackNames = ""
+                                            }
+
+                                            SettingsSearchId.EXPERIMENTAL ->
+                                                openProfileRoute(
+                                                    ProfileRoute.EXPERIMENTAL,
+                                                    parent = ProfileRoute.SETTINGS,
+                                                )
+
+                                            SettingsSearchId.RECORD_TEMPLATES -> {
+                                                if (state.settings.recordTemplatesEnabled) {
+                                                    profileBackStackNames =
+                                                        ProfileRoute.SETTINGS.name
+                                                    profileRouteName =
+                                                        ProfileRoute.RECORD_TEMPLATES.name
+                                                } else {
+                                                    profileRouteName =
+                                                        ProfileRoute.SETTINGS.name
+                                                    profileBackStackNames = ""
+                                                }
+                                            }
+
+                                            SettingsSearchId.PROFILES ->
+                                                openProfileRoute(
+                                                    ProfileRoute.PROFILES,
+                                                    parent = ProfileRoute.SETTINGS,
+                                                )
+
+                                            SettingsSearchId.REMINDERS ->
+                                                openProfileRoute(
+                                                    ProfileRoute.REMINDERS,
+                                                    parent = ProfileRoute.SETTINGS,
+                                                )
+
+                                            SettingsSearchId.SECURITY ->
+                                                openProfileRoute(
+                                                    ProfileRoute.SECURITY,
+                                                    parent = ProfileRoute.SETTINGS,
+                                                )
+
+                                            SettingsSearchId.DATA_HEALTH ->
+                                                openProfileRoute(
+                                                    ProfileRoute.DATA_HEALTH,
+                                                    parent = ProfileRoute.SETTINGS,
+                                                )
+
+                                            SettingsSearchId.AUTO_BACKUP ->
+                                                openProfileRoute(
+                                                    ProfileRoute.AUTO_BACKUP,
+                                                    parent = ProfileRoute.SETTINGS,
+                                                )
+
+                                            SettingsSearchId.ABOUT ->
+                                                openProfileRoute(
+                                                    ProfileRoute.ABOUT,
+                                                    parent = ProfileRoute.SETTINGS,
+                                                )
+
+                                            SettingsSearchId.PROJECT_ABOUT ->
+                                                openProfileRoute(
+                                                    ProfileRoute.PROJECT_ABOUT,
+                                                    parent = ProfileRoute.SETTINGS,
+                                                )
+
+                                            SettingsSearchId.INCOME_SETTINGS ->
+                                                openProfileRoute(
+                                                    ProfileRoute.INCOME,
+                                                    parent = ProfileRoute.SETTINGS,
+                                                )
+
+                                            SettingsSearchId.BACKUP,
+                                            SettingsSearchId.SETTINGS_BACKUP,
+                                            SettingsSearchId.EXPORT_CSV,
+                                            SettingsSearchId.IMPORT_CSV,
+                                            SettingsSearchId.SHIFT_TEMPLATE_APPLY,
+                                            -> {
+                                                profileRouteName =
+                                                    ProfileRoute.SETTINGS.name
+                                                profileBackStackNames = ""
+                                                when (target) {
+                                                    SettingsSearchId.BACKUP ->
+                                                        viewModel
+                                                            .prepareBackupExport()
+
+                                                    SettingsSearchId.SETTINGS_BACKUP ->
+                                                        viewModel
+                                                            .prepareSettingsOnlyBackupExport()
+
+                                                    SettingsSearchId.EXPORT_CSV ->
+                                                        viewModel.prepareCsvExport()
+
+                                                    SettingsSearchId.IMPORT_CSV ->
+                                                        importLauncher.launch(
+                                                            arrayOf("*/*"),
+                                                        )
+
+                                                    else -> Unit
+                                                }
+                                            }
+
+                                            SettingsSearchId.ENCRYPTED_BACKUP -> {
+                                                profileRouteName =
+                                                    ProfileRoute.SETTINGS.name
+                                                profileBackStackNames = ""
+                                                showEncryptedExportDialog = true
+                                            }
+
+                                            SettingsSearchId.RESTORE_BACKUP -> {
+                                                profileRouteName =
+                                                    ProfileRoute.SETTINGS.name
+                                                profileBackStackNames = ""
+                                                backupImportLauncher.launch(
+                                                    arrayOf("*/*"),
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onRecordTemplateClick = {
+                                        openProfileRoute(
+                                            ProfileRoute.RECORD_TEMPLATES,
+                                            parent = ProfileRoute.SETTINGS,
+                                        )
+                                    },
+                                    onShiftTemplateClick = {
+                                        openProfileRoute(
+                                            ProfileRoute.SHIFT_TEMPLATES,
+                                            parent = ProfileRoute.SETTINGS,
+                                        )
+                                    },
+                                    onLicenseClick = { licenseId ->
+                                        selectedOpenSourceId = licenseId
+                                        profileBackStackNames = listOf(
+                                            ProfileRoute.SETTINGS.name,
+                                            ProfileRoute.PROJECT_ABOUT.name,
+                                            ProfileRoute.OPEN_SOURCE.name,
+                                        ).joinToString(",")
+                                        profileRouteName =
+                                            ProfileRoute.OPEN_SOURCE_DETAIL.name
+                                    },
+                                )
+                            }
 
                             ProfileRoute.EXPERIMENTAL -> ExperimentalSettingsScreen(
                                 settings = state.settings,
@@ -1428,11 +2136,17 @@ private fun WorkLedgerRoot(
                                 onCreate = viewModel::createProfile,
                                 onRename = viewModel::renameProfile,
                                 onDelete = viewModel::deleteProfile,
+                                onExportCurrent = viewModel::prepareProfileArchiveExport,
+                                onImportArchive = {
+                                    profileArchiveImportLauncher.launch(arrayOf("application/json", "text/json", "*/*"))
+                                },
                             )
 
                             ProfileRoute.INCOME -> IncomeSettingsScreen(
                                 settings = state.settings,
                                 today = state.today,
+                                holidayCatalog = state.holidayCatalog,
+                                calendarOverrides = state.overridesByDate,
                                 onBack = ::closeProfileSubpage,
                                 onSave = { updated ->
                                     viewModel.updateIncomeSettings(updated)
@@ -1485,6 +2199,25 @@ private fun WorkLedgerRoot(
                                     profileRouteName = ProfileRoute.TEMPLATE_EDITOR.name
                                 },
                             )
+
+                            ProfileRoute.RECORD_TEMPLATES -> {
+                                if (state.settings.recordTemplatesEnabled) {
+                                    RecordTemplatesScreen(
+                                        templates = state.settings.recordTemplates,
+                                        miuixEnabled =
+                                            state.settings.miuixExperimentalEnabled,
+                                        onBack = ::closeProfileSubpage,
+                                        onDelete = viewModel::deleteRecordTemplate,
+                                        onToggleEnabled = viewModel::setRecordTemplateEnabled,
+                                        onMove = viewModel::moveRecordTemplate,
+                                        onDuplicate = viewModel::duplicateRecordTemplate,
+                                    )
+                                } else {
+                                    LaunchedEffect(Unit) {
+                                        resetProfileRoute(ProfileRoute.SETTINGS)
+                                    }
+                                }
+                            }
 
                             ProfileRoute.TEMPLATE_EDITOR -> {
                                 val existingTemplate = editingTemplateId
@@ -1546,6 +2279,8 @@ private fun WorkLedgerRoot(
                             ProfileRoute.REMINDERS -> {
                                 val widgetRecords by viewModel.widgetRecords
                                     .collectAsStateWithLifecycle()
+                                val widgetMonthRecords by viewModel.widgetMonthRecords
+                                    .collectAsStateWithLifecycle()
                                 ReminderSettingsScreen(
                                     settings = state.settings,
                                     today = state.today,
@@ -1555,9 +2290,26 @@ private fun WorkLedgerRoot(
                                         settings = state.settings,
                                         profileName = state.activeProfile?.name
                                             ?: "我的工作",
+                                        monthRecords = widgetMonthRecords,
                                     ),
                                     notificationsEnabled = notificationsEnabled,
                                     onRequestNotifications = ::requestNotificationAccess,
+                                    onSendTestNotification = {
+                                        val sent = ReminderNotifications.show(
+                                            context = context,
+                                            kind = ReminderKind.END_OF_DAY,
+                                            test = true,
+                                        )
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                if (sent) {
+                                                    "测试提醒已发送"
+                                                } else {
+                                                    "请先开启系统通知"
+                                                },
+                                            )
+                                        }
+                                    },
                                     onBack = ::closeProfileSubpage,
                                     onSave = { updated ->
                                         viewModel.updateReminderSettings(updated)
@@ -1596,6 +2348,12 @@ private fun WorkLedgerRoot(
                                     }
                                 },
                                 onBiometricChange = viewModel::setAppLockBiometricEnabled,
+                                onAutoLockDelayChange =
+                                    viewModel::setAppLockAutoLockDelay,
+                                onHideInRecentsChange =
+                                    viewModel::setAppLockHideInRecents,
+                                onRegenerateRecoveryCode =
+                                    viewModel::regenerateAppLockRecoveryCode,
                                 onLockNow = {
                                     resetProfileRoute()
                                     sessionUnlocked = false
@@ -1610,6 +2368,47 @@ private fun WorkLedgerRoot(
                                 viewModel = viewModel,
                                 onBack = ::closeProfileSubpage,
                                 onExportDiagnostic = viewModel::prepareDiagnosticExport,
+                            )
+
+                            ProfileRoute.AUTO_BACKUP -> AutoBackupSettingsScreen(
+                                settings = state.settings,
+                                running = autoBackupRunning,
+                                onBack = ::closeProfileSubpage,
+                                onSelectDirectory = {
+                                    autoBackupDirectoryLauncher.launch(null)
+                                },
+                                onEnabledChanged = { enabled ->
+                                    viewModel.updateAutoBackupSettings(
+                                        enabled = enabled,
+                                        directoryUri =
+                                            state.settings.autoBackupDirectoryUri,
+                                        intervalDays =
+                                            state.settings.autoBackupIntervalDays,
+                                        retentionCount =
+                                            state.settings.autoBackupRetentionCount,
+                                    )
+                                },
+                                onIntervalChanged = { intervalDays ->
+                                    viewModel.updateAutoBackupSettings(
+                                        enabled = state.settings.autoBackupEnabled,
+                                        directoryUri =
+                                            state.settings.autoBackupDirectoryUri,
+                                        intervalDays = intervalDays,
+                                        retentionCount =
+                                            state.settings.autoBackupRetentionCount,
+                                    )
+                                },
+                                onRetentionChanged = { retentionCount ->
+                                    viewModel.updateAutoBackupSettings(
+                                        enabled = state.settings.autoBackupEnabled,
+                                        directoryUri =
+                                            state.settings.autoBackupDirectoryUri,
+                                        intervalDays =
+                                            state.settings.autoBackupIntervalDays,
+                                        retentionCount = retentionCount,
+                                    )
+                                },
+                                onRunNow = viewModel::runAutoBackupNow,
                             )
 
                             ProfileRoute.ABOUT -> AboutPrivacyScreen(
@@ -1726,6 +2525,22 @@ private fun WorkLedgerRoot(
                 },
                 onUseBiometric = ::launchBiometricUnlock,
                 modifier = Modifier.fillMaxSize(),
+                recoveryAvailable = appLockConfig.hasRecoveryCode,
+                onVerifyRecoveryCode = viewModel::verifyAppLockRecoveryCode,
+                onResetPinWithRecovery =
+                    viewModel::resetAppLockPinWithRecovery,
+                onRecovered = { newRecoveryCode ->
+                    pendingRecoveryCode = newRecoveryCode
+                    sessionUnlocked = true
+                    lockError = null
+                },
+            )
+        }
+
+        pendingRecoveryCode?.let { code ->
+            RecoveryCodeDialog(
+                code = code,
+                onDismiss = { pendingRecoveryCode = null },
             )
         }
     }
@@ -1735,6 +2550,13 @@ private fun WorkLedgerRoot(
         if (sheetState == null || !sheetState.settings.onboardingComplete) return@let
         val date = target.date
         val future = date.isAfter(sheetState.today)
+        val workdayOverrides = sheetState.overridesByDate.mapValues { (day, marking) ->
+            when {
+                marking.type.forcesWorkday -> true
+                marking.isDayOff -> false
+                else -> day.dayOfWeek in sheetState.settings.workdays
+            }
+        }
         val plannedSlot = sheetState.plannedSlot(date)
         val plannedTemplate = (plannedSlot as? com.workledger.app.domain.RotationSlot.Shift)
             ?.let { slot -> sheetState.templateById(slot.templateId) }
@@ -1752,6 +2574,8 @@ private fun WorkLedgerRoot(
                 date = date,
                 record = target.record,
                 settings = sheetState.settings,
+                holidayPayMultiplierBp = sheetState.holidayPayMultiplier(date),
+                scheduledWorkdayOverrides = workdayOverrides,
                 isToday = date == sheetState.today,
                 allowEdit = !future,
                 onDismiss = ::dismissDaySheet,
@@ -1764,13 +2588,17 @@ private fun WorkLedgerRoot(
                 copyCandidate = sheetState.copyCandidate,
                 settings = sheetState.settings,
                 templates = sheetState.shiftTemplates,
+                recordTemplates = sheetState.settings.recordTemplates,
                 plannedSlot = plannedSlot,
+                holidayPayMultiplierBp = sheetState.holidayPayMultiplier(date),
+                scheduledWorkdayOverrides = workdayOverrides,
                 isToday = date == sheetState.today,
                 quickPrefillSource = null,
                 isSaving = DaySaveKey(sheetState.activeProfileId, date) in
                     pendingDaySaves,
                 onDismiss = ::dismissDaySheet,
                 onSave = { draft -> viewModel.saveDay(draft) },
+                onSaveRecordTemplate = viewModel::saveRecordTemplate,
                 onDelete = viewModel::deleteDay,
             )
 
@@ -1780,7 +2608,10 @@ private fun WorkLedgerRoot(
                 copyCandidate = sheetState.copyCandidate,
                 settings = sheetState.settings,
                 templates = sheetState.shiftTemplates,
+                recordTemplates = sheetState.settings.recordTemplates,
                 plannedSlot = plannedSlot,
+                holidayPayMultiplierBp = sheetState.holidayPayMultiplier(date),
+                scheduledWorkdayOverrides = workdayOverrides,
                 isToday = date == sheetState.today,
                 quickPrefillSource = if (quickPrefillDate == date.toString()) {
                     latestQuickRecordSource(
@@ -1790,22 +2621,47 @@ private fun WorkLedgerRoot(
                 } else {
                     null
                 },
+                suggestion = daySuggestion.takeIf {
+                    date == sheetState.today &&
+                        quickPrefillDate != date.toString()
+                },
                 isSaving = DaySaveKey(sheetState.activeProfileId, date) in
                     pendingDaySaves,
                 onDismiss = ::dismissDaySheet,
                 onSave = { draft -> viewModel.saveDay(draft) },
+                onSaveRecordTemplate = viewModel::saveRecordTemplate,
                 onDelete = viewModel::deleteDay,
             )
         }
+    }
+
+    if (showPendingItemsSheet) {
+        PendingItemsSheet(
+            items = if (
+                selectedTab == MainTab.STATISTICS &&
+                statisticsRoute == StatisticsRoute.CLOSE_OUT
+            ) {
+                closeoutScreenState?.pendingItems.orEmpty()
+            } else {
+                state?.pendingItems.orEmpty()
+            },
+            onDismiss = { showPendingItemsSheet = false },
+            onAction = ::handlePendingItem,
+            onResolve = ::resolvePendingItem,
+            onConfirmNoAttendance = { dates ->
+                showPendingItemsSheet = false
+                viewModel.confirmNoAttendance(dates)
+            },
+        )
     }
 
     csvImportPreview?.let { preview ->
         ImportCsvSheet(
             preview = preview,
             onDismiss = { csvImportPreview = null },
-            onConfirm = {
+            onConfirm = { overwriteDates ->
                 csvImportPreview = null
-                viewModel.importCsv(preview)
+                viewModel.importCsv(preview, overwriteDates)
             },
         )
     }
@@ -1818,6 +2674,18 @@ private fun WorkLedgerRoot(
             onConfirm = {
                 backupImportPreview = null
                 viewModel.restoreBackup(preview)
+            },
+        )
+    }
+
+    profileArchiveImportPreview?.let { preview ->
+        ProfileArchiveImportSheet(
+            preview = preview,
+            miuixEnabled = state?.settings?.miuixExperimentalEnabled == true,
+            onDismiss = { profileArchiveImportPreview = null },
+            onConfirm = { mode ->
+                profileArchiveImportPreview = null
+                viewModel.importProfileArchive(preview, mode)
             },
         )
     }

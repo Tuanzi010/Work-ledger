@@ -117,6 +117,11 @@ class WorkDayRepository(
         workDayDao.restoreIfDatesAbsent(records.map(WorkDay::toEntity))
     }
 
+    suspend fun deleteIfUnchanged(records: List<WorkDay>): Int {
+        if (records.isEmpty()) return 0
+        return workDayDao.deleteIfUnchanged(records.map(WorkDay::toEntity))
+    }
+
     suspend fun clearAll() {
         workDayDao.clearAll()
     }

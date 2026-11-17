@@ -495,7 +495,7 @@ fun LedgerTimePickerDialog(
                 .padding(horizontal = 18.dp)
                 .testTag("time_picker_dialog"),
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xFFF9F9F9),
+            color = ElevatedBackground,
             tonalElevation = 8.dp,
         ) {
             Column(modifier = Modifier.padding(18.dp)) {

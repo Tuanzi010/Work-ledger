@@ -10,6 +10,22 @@ enum class AppLockMethod {
     PATTERN,
 }
 
+enum class AppLockDelay(
+    val label: String,
+    val afterMillis: Long,
+) {
+    IMMEDIATE("立即", 0L),
+    THIRTY_SECONDS("30 秒", 30_000L),
+    ONE_MINUTE("1 分钟", 60_000L),
+    FIVE_MINUTES("5 分钟", 300_000L),
+    ;
+
+    companion object {
+        fun fromStored(value: String?): AppLockDelay =
+            entries.firstOrNull { it.name == value } ?: IMMEDIATE
+    }
+}
+
 data class AppLockConfig(
     val loaded: Boolean = false,
     val enabled: Boolean = false,
@@ -18,13 +34,21 @@ data class AppLockConfig(
     val pinHashHex: String = "",
     val patternSaltHex: String = "",
     val patternHashHex: String = "",
+    val recoveryCodeSaltHex: String = "",
+    val recoveryCodeHashHex: String = "",
     val biometricEnabled: Boolean = false,
+    val autoLockDelay: AppLockDelay = AppLockDelay.IMMEDIATE,
+    val hideInRecents: Boolean = false,
 ) {
     val hasPin: Boolean
         get() = pinSaltHex.isNotBlank() && pinHashHex.isNotBlank()
 
     val hasPattern: Boolean
         get() = patternSaltHex.isNotBlank() && patternHashHex.isNotBlank()
+
+    val hasRecoveryCode: Boolean
+        get() = recoveryCodeSaltHex.isNotBlank() &&
+            recoveryCodeHashHex.isNotBlank()
 
     val hasCredential: Boolean
         get() = when (method) {
@@ -38,6 +62,21 @@ data class AppLockConfig(
 }
 
 /**
+ * 只有应用真正进入后台后才开始计时。IMMEDIATE 在离开时已经锁定，
+ * 这里仍返回 true 以兼容进程恢复等没有经历 ON_STOP 的路径。
+ */
+fun shouldRelockAfterBackground(
+    delay: AppLockDelay,
+    backgroundedAtElapsedMillis: Long?,
+    nowElapsedMillis: Long,
+): Boolean {
+    val startedAt = backgroundedAtElapsedMillis ?: return false
+    if (delay == AppLockDelay.IMMEDIATE) return true
+    val elapsed = (nowElapsedMillis - startedAt).coerceAtLeast(0L)
+    return elapsed >= delay.afterMillis
+}
+
+/**
  * 应用锁 PIN / 图案只保存 PBKDF2 派生值，不保存明文。
  * 4–6 位数字便于单手输入；图案至少连接 4 个点。
  * salt 每次重新设置都会更换。
@@ -47,8 +86,10 @@ object AppLockCodec {
     const val MAX_PIN_LENGTH = 6
     const val MIN_PATTERN_POINTS = 4
     const val MAX_PATTERN_POINTS = 9
+    const val RECOVERY_CODE_LENGTH = 12
     const val ITERATIONS = 120_000
     private const val KEY_BITS = 256
+    private const val RECOVERY_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
     fun isValidPin(pin: String): Boolean =
         pin.length in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all(Char::isDigit)
@@ -75,6 +116,30 @@ object AppLockCodec {
 
     fun generateSalt(random: SecureRandom = SecureRandom()): ByteArray =
         ByteArray(16).also(random::nextBytes)
+
+    fun generateRecoveryCode(random: SecureRandom = SecureRandom()): String =
+        buildString(RECOVERY_CODE_LENGTH) {
+            repeat(RECOVERY_CODE_LENGTH) {
+                append(RECOVERY_ALPHABET[random.nextInt(RECOVERY_ALPHABET.length)])
+            }
+        }
+
+    fun normalizeRecoveryCode(code: String): String =
+        code.filter(Char::isLetterOrDigit).uppercase()
+
+    fun formatRecoveryCode(code: String): String =
+        normalizeRecoveryCode(code).chunked(4).joinToString("-")
+
+    fun isValidRecoveryCode(code: String): Boolean {
+        val normalized = normalizeRecoveryCode(code)
+        return normalized.length == RECOVERY_CODE_LENGTH &&
+            normalized.all { it in RECOVERY_ALPHABET }
+    }
+
+    fun hashRecoveryCode(code: String, salt: ByteArray): String {
+        require(isValidRecoveryCode(code)) { "恢复码格式无效" }
+        return hashSecret(normalizeRecoveryCode(code), salt)
+    }
 
     fun hashPin(pin: String, salt: ByteArray): String {
         require(isValidPin(pin)) { "PIN 必须是 4–6 位数字" }
@@ -116,6 +181,23 @@ object AppLockCodec {
         }
         val salt = runCatching { saltHex.fromHex() }.getOrNull() ?: return false
         val actual = runCatching { hashPin(pin, salt) }.getOrNull() ?: return false
+        return MessageDigest.isEqual(
+            actual.toByteArray(Charsets.US_ASCII),
+            expectedHashHex.toByteArray(Charsets.US_ASCII),
+        )
+    }
+
+    fun verifyRecoveryCode(
+        code: String,
+        saltHex: String,
+        expectedHashHex: String,
+    ): Boolean {
+        if (!isValidRecoveryCode(code) || saltHex.isBlank() || expectedHashHex.isBlank()) {
+            return false
+        }
+        val salt = runCatching { saltHex.fromHex() }.getOrNull() ?: return false
+        val actual = runCatching { hashRecoveryCode(code, salt) }.getOrNull()
+            ?: return false
         return MessageDigest.isEqual(
             actual.toByteArray(Charsets.US_ASCII),
             expectedHashHex.toByteArray(Charsets.US_ASCII),

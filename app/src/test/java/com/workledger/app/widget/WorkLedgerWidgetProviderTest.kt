@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.workledger.app.R
@@ -30,6 +31,8 @@ class WorkLedgerWidgetProviderTest {
             todayStatus = "今天 8.5h",
             weekSummary = "本周 32h · 出勤 4 天",
             hint = "已记录，轻触查看或修改",
+            targetLabel = "本月 12h / 32h · 38%",
+            targetProgress = 38,
         )
 
         val view = WorkLedgerWidgetProvider()
@@ -52,6 +55,13 @@ class WorkLedgerWidgetProviderTest {
             "＋ 记一笔",
             view.findViewById<TextView>(R.id.widget_quick_record).text.toString(),
         )
+        assertEquals(
+            "本月 12h / 32h · 38%",
+            view.findViewById<TextView>(R.id.widget_hint).text.toString(),
+        )
+        val progress = view.findViewById<ProgressBar>(R.id.widget_target_progress)
+        assertEquals(View.VISIBLE, progress.visibility)
+        assertEquals(38, progress.progress)
 
         savePreview(context, view)
     }

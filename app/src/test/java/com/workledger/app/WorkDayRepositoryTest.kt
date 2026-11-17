@@ -260,6 +260,55 @@ class WorkDayRepositoryTest {
         assertNull(database.workDayDao().findByDate(first.date.toString()))
     }
 
+    @Test
+    fun deleteIfUnchanged_removesOnlyPristineCreatedRecords() = runBlocking {
+        val first = baseDay(LocalDate.of(2026, 11, 2)).copy(
+            status = DayStatus.REST,
+            totalMinutes = 0,
+            note = "批量确认",
+            updatedAt = 100,
+        )
+        val second = baseDay(LocalDate.of(2026, 11, 3)).copy(
+            status = DayStatus.REST,
+            totalMinutes = 0,
+            note = "批量确认",
+            updatedAt = 100,
+        )
+        repository.saveAll(listOf(first, second))
+        val saved = repository.getByDates(setOf(first.date, second.date))
+        repository.save(second.copy(status = DayStatus.WORKING, totalMinutes = 480))
+
+        val error = runCatching {
+            repository.deleteIfUnchanged(saved)
+        }.exceptionOrNull()
+
+        assertEquals(IllegalStateException::class.java, error?.javaClass)
+        assertEquals(2, database.workDayDao().count())
+    }
+
+    @Test
+    fun deleteIfUnchanged_removesWholeUnmodifiedBatchAtomically() = runBlocking {
+        val dates = setOf(
+            LocalDate.of(2026, 11, 2),
+            LocalDate.of(2026, 11, 3),
+        )
+        repository.saveAll(
+            dates.map { date ->
+                baseDay(date).copy(
+                    status = DayStatus.REST,
+                    totalMinutes = 0,
+                    note = "批量确认",
+                )
+            },
+        )
+        val saved = repository.getByDates(dates)
+
+        val deleted = repository.deleteIfUnchanged(saved)
+
+        assertEquals(2, deleted)
+        assertEquals(0, database.workDayDao().count())
+    }
+
     private fun baseDay(date: LocalDate): WorkDay {
         return WorkDay(
             date = date,

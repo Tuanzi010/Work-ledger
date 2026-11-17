@@ -12,12 +12,18 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.workledger.app.domain.DEFAULT_PROFILE_ID
+import com.workledger.app.domain.CustomIncomeRule
 import com.workledger.app.domain.DayEditorPresentation
+import com.workledger.app.domain.GoalPeriodMode
+import com.workledger.app.domain.HolidayPaySettings
 import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.LiquidGlassIntensity
 import com.workledger.app.domain.PayCycle
+import com.workledger.app.domain.PayrollSettlement
+import com.workledger.app.domain.RecordTemplate
 import com.workledger.app.domain.ShiftType
 import com.workledger.app.domain.SurfaceOpacity
+import com.workledger.app.domain.ThemeMode
 import com.workledger.app.domain.TimeEntryMode
 import com.workledger.app.domain.UserSettings
 import com.workledger.app.domain.WorkLedgerMath
@@ -25,6 +31,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.time.DayOfWeek
@@ -62,12 +69,17 @@ class SettingsRepository(
         standardMinutes: Int,
         workdays: Set<DayOfWeek>,
         defaultShift: ShiftType,
+        incomeMode: IncomeMode = IncomeMode.HOURLY,
         hourlyRateCents: Int = 0,
+        monthlySalaryCents: Int = 0,
+        weeklySalaryCents: Int = 0,
+        weekStartsOn: DayOfWeek = DayOfWeek.MONDAY,
         workdayOvertimeMultiplierBp: Int = 150,
         offdayOvertimeMultiplierBp: Int = 200,
         defaultTimeEntryMode: TimeEntryMode = TimeEntryMode.DURATION,
         timeRoundingMinutes: Int = 5,
         dayEditorPresentation: DayEditorPresentation = DayEditorPresentation.HALF,
+        dynamicColorEnabled: Boolean = false,
         onboardingComplete: Boolean = true,
     ) {
         updateSettings { current ->
@@ -75,8 +87,14 @@ class SettingsRepository(
                 standardMinutes = standardMinutes.coerceIn(30, 24 * 60),
                 workdays = safeWorkdays(workdays),
                 defaultShift = defaultShift,
+                incomeMode = incomeMode,
                 hourlyRateCents = hourlyRateCents
                     .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+                monthlySalaryCents = monthlySalaryCents
+                    .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
+                weeklySalaryCents = weeklySalaryCents
+                    .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
+                weekStartsOn = weekStartsOn,
                 workdayOvertimeMultiplierBp =
                     workdayOvertimeMultiplierBp.coerceIn(100, 500),
                 offdayOvertimeMultiplierBp =
@@ -86,6 +104,7 @@ class SettingsRepository(
                     .takeIf { it in WorkLedgerMath.supportedTimeRounding }
                     ?: 5,
                 dayEditorPresentation = dayEditorPresentation,
+                dynamicColorEnabled = dynamicColorEnabled,
                 onboardingComplete = onboardingComplete,
             )
         }
@@ -107,6 +126,8 @@ class SettingsRepository(
         mode: IncomeMode,
         hourlyRateCents: Int,
         monthlySalaryCents: Int,
+        weeklySalaryCents: Int = 0,
+        weekStartsOn: DayOfWeek = DayOfWeek.MONDAY,
         workdayOvertimeMultiplierBp: Int,
         offdayOvertimeMultiplierBp: Int,
         fixedAllowanceCents: Int,
@@ -118,6 +139,11 @@ class SettingsRepository(
         monthlyTargetMinutes: Int,
         payCycleStartDay: Int,
         payCycleEndDay: Int,
+        customIncomeRules: List<CustomIncomeRule> = emptyList(),
+        workdayOvertimeHourlyRateCents: Int = 0,
+        offdayOvertimeHourlyRateCents: Int = 0,
+        holidayPay: HolidayPaySettings = HolidayPaySettings(),
+        goalPeriodMode: GoalPeriodMode = GoalPeriodMode.NATURAL_MONTH,
     ) {
         updateSettings { current ->
             current.copy(
@@ -126,10 +152,20 @@ class SettingsRepository(
                     .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
                 monthlySalaryCents = monthlySalaryCents
                     .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
+                weeklySalaryCents = weeklySalaryCents
+                    .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
+                weekStartsOn = weekStartsOn,
                 workdayOvertimeMultiplierBp =
                     workdayOvertimeMultiplierBp.coerceIn(100, 500),
                 offdayOvertimeMultiplierBp =
                     offdayOvertimeMultiplierBp.coerceIn(100, 500),
+                workdayOvertimeHourlyRateCents =
+                    workdayOvertimeHourlyRateCents
+                        .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+                offdayOvertimeHourlyRateCents =
+                    offdayOvertimeHourlyRateCents
+                        .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+                holidayPay = normalizeHolidayPay(holidayPay),
                 fixedAllowanceCents = fixedAllowanceCents
                     .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
                 attendanceBonusCents = attendanceBonusCents
@@ -140,10 +176,22 @@ class SettingsRepository(
                     .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
                 deductionCents = deductionCents
                     .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
+                customIncomeRules = customIncomeRules
+                    .filter { rule ->
+                        rule.name.isNotBlank() &&
+                            rule.amountCents in 1..WorkLedgerMath.MAX_MONEY_CENTS &&
+                            rule.type in setOf(
+                                com.workledger.app.domain.IncomeAdjustmentType.ALLOWANCE,
+                                com.workledger.app.domain.IncomeAdjustmentType.DEDUCTION,
+                            )
+                    }
+                    .distinctBy(CustomIncomeRule::id)
+                    .take(50),
                 monthlyIncomeTargetCents = monthlyIncomeTargetCents
                     .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
                 monthlyTargetMinutes = monthlyTargetMinutes
                     .coerceIn(0, WorkLedgerMath.MAX_TARGET_MINUTES),
+                goalPeriodMode = goalPeriodMode,
                 payCycleStartDay =
                     payCycleStartDay.coerceIn(PayCycle.MIN_DAY, PayCycle.MAX_DAY),
                 payCycleEndDay =
@@ -188,6 +236,18 @@ class SettingsRepository(
         }
     }
 
+    suspend fun saveThemeMode(mode: ThemeMode) {
+        dataStore.edit { preferences ->
+            preferences[Keys.THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveDynamicColorEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[Keys.DYNAMIC_COLOR_ENABLED] = enabled
+        }
+    }
+
     suspend fun saveLiquidGlassEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[Keys.LIQUID_GLASS_ENABLED] = enabled
@@ -228,6 +288,18 @@ class SettingsRepository(
         }
     }
 
+    suspend fun saveRecordTemplatesEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[Keys.RECORD_TEMPLATES_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveShiftTemplateApplyEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[Keys.SHIFT_TEMPLATE_APPLY_ENABLED] = enabled
+        }
+    }
+
     suspend fun saveReminderSettings(
         endOfDayEnabled: Boolean,
         endOfDayMinuteOfDay: Int,
@@ -248,6 +320,71 @@ class SettingsRepository(
                 backupReminderIntervalDays = backupIntervalDays.coerceIn(1, 365),
                 backupReminderAnchorEpochDay = backupAnchorEpochDay,
             )
+        }
+    }
+
+    suspend fun savePayrollSettlements(
+        settlements: List<PayrollSettlement>,
+    ) {
+        updateSettings { current ->
+            current.copy(
+                payrollSettlements = settlements
+                    .distinctBy { settlement ->
+                        settlement.cycleStart to settlement.cycleEnd
+                    }
+                    .sortedBy(PayrollSettlement::cycleStart)
+                    .takeLast(120),
+            )
+        }
+    }
+
+    suspend fun saveRecordTemplates(
+        templates: List<RecordTemplate>,
+    ) {
+        updateSettings { current ->
+            current.copy(
+                recordTemplates = templates
+                    .distinctBy(RecordTemplate::id)
+                    .take(30),
+            )
+        }
+    }
+
+    suspend fun saveAutoBackupSettings(
+        enabled: Boolean,
+        directoryUri: String,
+        intervalDays: Int,
+        retentionCount: Int,
+    ) {
+        dataStore.edit { preferences ->
+            preferences[Keys.AUTO_BACKUP_ENABLED] = enabled
+            val cleanUri = directoryUri.trim().take(2_048)
+            if (cleanUri.isEmpty()) {
+                preferences.remove(Keys.AUTO_BACKUP_DIRECTORY_URI)
+            } else {
+                preferences[Keys.AUTO_BACKUP_DIRECTORY_URI] = cleanUri
+            }
+            preferences[Keys.AUTO_BACKUP_INTERVAL_DAYS] =
+                intervalDays.coerceIn(1, 90)
+            preferences[Keys.AUTO_BACKUP_RETENTION_COUNT] =
+                retentionCount.coerceIn(2, 30)
+        }
+    }
+
+    suspend fun recordAutoBackupResult(
+        success: Boolean,
+        message: String,
+        epochMillis: Long = System.currentTimeMillis(),
+    ) {
+        dataStore.edit { preferences ->
+            if (success) {
+                preferences[Keys.AUTO_BACKUP_LAST_SUCCESS_EPOCH_MILLIS] =
+                    epochMillis
+                preferences.remove(Keys.AUTO_BACKUP_LAST_ERROR)
+            } else {
+                preferences[Keys.AUTO_BACKUP_LAST_ERROR] =
+                    message.take(200)
+            }
         }
     }
 
@@ -302,6 +439,26 @@ class SettingsRepository(
 
     suspend fun settingsFor(profileId: String): UserSettings =
         readSettings(dataStore.data.first(), profileId)
+
+    suspend fun replaceProfileSettings(
+        profileId: String,
+        settings: UserSettings,
+    ) {
+        if (profileId.isBlank()) return
+        dataStore.edit { preferences ->
+            val safe = settings.copy(
+                onboardingComplete = true,
+                workdays = safeWorkdays(settings.workdays),
+            )
+            if (profileId == DEFAULT_PROFILE_ID) {
+                writeFlatSettings(preferences, safe)
+            } else {
+                preferences[Keys.profileSettings(profileId)] = BackupCodec
+                    .settingsToJson(safe)
+                    .toString()
+            }
+        }
+    }
 
     suspend fun snapshotProfiles(profileIds: List<String>): Map<String, UserSettings> {
         val preferences = dataStore.data.first()
@@ -416,12 +573,40 @@ class SettingsRepository(
                 .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
             monthlySalaryCents = (preferences[Keys.MONTHLY_SALARY_CENTS] ?: 0)
                 .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
+            weeklySalaryCents = (preferences[Keys.WEEKLY_SALARY_CENTS] ?: 0)
+                .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
+            weekStartsOn = preferences[Keys.WEEK_STARTS_ON]
+                ?.let { value ->
+                    DayOfWeek.entries.firstOrNull { it.value == value }
+                }
+                ?: defaults.weekStartsOn,
             workdayOvertimeMultiplierBp =
                 (preferences[Keys.WORKDAY_OVERTIME_MULTIPLIER_BP] ?: 150)
                     .coerceIn(100, 500),
             offdayOvertimeMultiplierBp =
                 (preferences[Keys.OFFDAY_OVERTIME_MULTIPLIER_BP] ?: 200)
                     .coerceIn(100, 500),
+            workdayOvertimeHourlyRateCents =
+                (preferences[Keys.WORKDAY_OVERTIME_HOURLY_RATE_CENTS] ?: 0)
+                    .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+            offdayOvertimeHourlyRateCents =
+                (preferences[Keys.OFFDAY_OVERTIME_HOURLY_RATE_CENTS] ?: 0)
+                    .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+            holidayPay = HolidayPaySettings(
+                enabled = preferences[Keys.HOLIDAY_PAY_ENABLED] ?: false,
+                multiplierBp = (preferences[Keys.HOLIDAY_PAY_MULTIPLIER_BP]
+                    ?: HolidayPaySettings.DEFAULT_MULTIPLIER_BP).coerceIn(
+                    HolidayPaySettings.MIN_MULTIPLIER_BP,
+                    HolidayPaySettings.MAX_MULTIPLIER_BP,
+                ),
+                dates = preferences[Keys.HOLIDAY_PAY_DATES]
+                    ?.split(',')
+                    ?.mapNotNull { stored ->
+                        runCatching { LocalDate.parse(stored) }.getOrNull()
+                    }
+                    ?.toSet()
+                    .orEmpty(),
+            ),
             fixedAllowanceCents = (preferences[Keys.FIXED_ALLOWANCE_CENTS] ?: 0)
                 .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
             attendanceBonusCents = (preferences[Keys.ATTENDANCE_BONUS_CENTS] ?: 0)
@@ -433,12 +618,22 @@ class SettingsRepository(
                     .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
             deductionCents = (preferences[Keys.DEDUCTION_CENTS] ?: 0)
                 .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
+            customIncomeRules = preferences[Keys.CUSTOM_INCOME_RULES]
+                ?.let { stored ->
+                    runCatching {
+                        BackupCodec.customIncomeRulesFromJson(JSONArray(stored))
+                    }.getOrDefault(emptyList())
+                }
+                .orEmpty(),
             monthlyIncomeTargetCents =
                 (preferences[Keys.MONTHLY_INCOME_TARGET_CENTS] ?: 0)
                     .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
             monthlyTargetMinutes =
                 (preferences[Keys.MONTHLY_TARGET_MINUTES] ?: 0)
                     .coerceIn(0, WorkLedgerMath.MAX_TARGET_MINUTES),
+            goalPeriodMode = GoalPeriodMode.fromStored(
+                preferences[Keys.GOAL_PERIOD_MODE],
+            ),
             payCycleStartDay = (preferences[Keys.PAY_CYCLE_START_DAY] ?: 1)
                 .coerceIn(PayCycle.MIN_DAY, PayCycle.MAX_DAY),
             payCycleEndDay = (preferences[Keys.PAY_CYCLE_END_DAY] ?: 31)
@@ -459,6 +654,9 @@ class SettingsRepository(
                 }
                 ?: defaults.dayEditorPresentation,
             reduceMotion = preferences[Keys.REDUCE_MOTION] ?: defaults.reduceMotion,
+            themeMode = ThemeMode.fromStored(preferences[Keys.THEME_MODE]),
+            dynamicColorEnabled = preferences[Keys.DYNAMIC_COLOR_ENABLED]
+                ?: defaults.dynamicColorEnabled,
             liquidGlassEnabled = preferences[Keys.LIQUID_GLASS_ENABLED]
                 ?: defaults.liquidGlassEnabled,
             topBarBackgroundOpacityPercent = SurfaceOpacity.normalize(
@@ -484,6 +682,12 @@ class SettingsRepository(
             miuixExperimentalEnabled =
                 preferences[Keys.MIUIX_EXPERIMENTAL_ENABLED]
                     ?: defaults.miuixExperimentalEnabled,
+            recordTemplatesEnabled =
+                preferences[Keys.RECORD_TEMPLATES_ENABLED]
+                    ?: defaults.recordTemplatesEnabled,
+            shiftTemplateApplyEnabled =
+                preferences[Keys.SHIFT_TEMPLATE_APPLY_ENABLED]
+                    ?: defaults.shiftTemplateApplyEnabled,
             endOfDayReminderEnabled =
                 preferences[Keys.END_OF_DAY_REMINDER_ENABLED] ?: false,
             endOfDayReminderMinuteOfDay =
@@ -508,6 +712,38 @@ class SettingsRepository(
                 ?.let { stored ->
                     runCatching { LocalDate.parse(stored) }.getOrNull()
                 },
+            payrollSettlements = preferences[Keys.PAYROLL_SETTLEMENTS]
+                ?.let { stored ->
+                    runCatching {
+                        BackupCodec.payrollSettlementsFromJson(
+                            JSONArray(stored),
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                .orEmpty(),
+            recordTemplates = preferences[Keys.RECORD_TEMPLATES]
+                ?.let { stored ->
+                    runCatching {
+                        BackupCodec.recordTemplatesFromJson(
+                            JSONArray(stored),
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                .orEmpty(),
+            autoBackupEnabled =
+                preferences[Keys.AUTO_BACKUP_ENABLED] ?: false,
+            autoBackupDirectoryUri =
+                preferences[Keys.AUTO_BACKUP_DIRECTORY_URI].orEmpty(),
+            autoBackupIntervalDays =
+                (preferences[Keys.AUTO_BACKUP_INTERVAL_DAYS] ?: 7)
+                    .coerceIn(1, 90),
+            autoBackupRetentionCount =
+                (preferences[Keys.AUTO_BACKUP_RETENTION_COUNT] ?: 7)
+                    .coerceIn(2, 30),
+            autoBackupLastSuccessEpochMillis =
+                preferences[Keys.AUTO_BACKUP_LAST_SUCCESS_EPOCH_MILLIS],
+            autoBackupLastError =
+                preferences[Keys.AUTO_BACKUP_LAST_ERROR].orEmpty(),
         )
     }
 
@@ -528,10 +764,28 @@ class SettingsRepository(
             .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS)
         preferences[Keys.MONTHLY_SALARY_CENTS] = settings.monthlySalaryCents
             .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS)
+        preferences[Keys.WEEKLY_SALARY_CENTS] = settings.weeklySalaryCents
+            .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS)
+        preferences[Keys.WEEK_STARTS_ON] = settings.weekStartsOn.value
         preferences[Keys.WORKDAY_OVERTIME_MULTIPLIER_BP] =
             settings.workdayOvertimeMultiplierBp.coerceIn(100, 500)
         preferences[Keys.OFFDAY_OVERTIME_MULTIPLIER_BP] =
             settings.offdayOvertimeMultiplierBp.coerceIn(100, 500)
+        preferences[Keys.WORKDAY_OVERTIME_HOURLY_RATE_CENTS] =
+            settings.workdayOvertimeHourlyRateCents
+                .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS)
+        preferences[Keys.OFFDAY_OVERTIME_HOURLY_RATE_CENTS] =
+            settings.offdayOvertimeHourlyRateCents
+                .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS)
+        val holidayPay = normalizeHolidayPay(settings.holidayPay)
+        preferences[Keys.HOLIDAY_PAY_ENABLED] = holidayPay.enabled
+        preferences[Keys.HOLIDAY_PAY_MULTIPLIER_BP] = holidayPay.multiplierBp
+        if (holidayPay.dates.isEmpty()) {
+            preferences.remove(Keys.HOLIDAY_PAY_DATES)
+        } else {
+            preferences[Keys.HOLIDAY_PAY_DATES] =
+                holidayPay.dates.sorted().joinToString(",") { it.toString() }
+        }
         preferences[Keys.FIXED_ALLOWANCE_CENTS] = settings.fixedAllowanceCents
             .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS)
         preferences[Keys.ATTENDANCE_BONUS_CENTS] =
@@ -542,10 +796,18 @@ class SettingsRepository(
             settings.transportAllowanceCents.coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS)
         preferences[Keys.DEDUCTION_CENTS] = settings.deductionCents
             .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS)
+        if (settings.customIncomeRules.isEmpty()) {
+            preferences.remove(Keys.CUSTOM_INCOME_RULES)
+        } else {
+            preferences[Keys.CUSTOM_INCOME_RULES] = BackupCodec
+                .customIncomeRulesToJson(settings.customIncomeRules)
+                .toString()
+        }
         preferences[Keys.MONTHLY_INCOME_TARGET_CENTS] =
             settings.monthlyIncomeTargetCents.coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS)
         preferences[Keys.MONTHLY_TARGET_MINUTES] =
             settings.monthlyTargetMinutes.coerceIn(0, WorkLedgerMath.MAX_TARGET_MINUTES)
+        preferences[Keys.GOAL_PERIOD_MODE] = settings.goalPeriodMode.name
         preferences[Keys.PAY_CYCLE_START_DAY] =
             settings.payCycleStartDay.coerceIn(PayCycle.MIN_DAY, PayCycle.MAX_DAY)
         preferences[Keys.PAY_CYCLE_END_DAY] =
@@ -579,10 +841,56 @@ class SettingsRepository(
             preferences[Keys.ROTATION_ANCHOR_DATE] =
                 settings.rotationAnchorDate?.toString().orEmpty()
         }
+        if (settings.payrollSettlements.isEmpty()) {
+            preferences.remove(Keys.PAYROLL_SETTLEMENTS)
+        } else {
+            preferences[Keys.PAYROLL_SETTLEMENTS] = BackupCodec
+                .payrollSettlementsToJson(settings.payrollSettlements)
+                .toString()
+        }
+        if (settings.recordTemplates.isEmpty()) {
+            preferences.remove(Keys.RECORD_TEMPLATES)
+        } else {
+            preferences[Keys.RECORD_TEMPLATES] = BackupCodec
+                .recordTemplatesToJson(settings.recordTemplates)
+                .toString()
+        }
+        preferences[Keys.AUTO_BACKUP_ENABLED] = settings.autoBackupEnabled
+        if (settings.autoBackupDirectoryUri.isBlank()) {
+            preferences.remove(Keys.AUTO_BACKUP_DIRECTORY_URI)
+        } else {
+            preferences[Keys.AUTO_BACKUP_DIRECTORY_URI] =
+                settings.autoBackupDirectoryUri.take(2_048)
+        }
+        preferences[Keys.AUTO_BACKUP_INTERVAL_DAYS] =
+            settings.autoBackupIntervalDays.coerceIn(1, 90)
+        preferences[Keys.AUTO_BACKUP_RETENTION_COUNT] =
+            settings.autoBackupRetentionCount.coerceIn(2, 30)
+        settings.autoBackupLastSuccessEpochMillis?.let {
+            preferences[Keys.AUTO_BACKUP_LAST_SUCCESS_EPOCH_MILLIS] = it
+        } ?: preferences.remove(Keys.AUTO_BACKUP_LAST_SUCCESS_EPOCH_MILLIS)
+        if (settings.autoBackupLastError.isBlank()) {
+            preferences.remove(Keys.AUTO_BACKUP_LAST_ERROR)
+        } else {
+            preferences[Keys.AUTO_BACKUP_LAST_ERROR] =
+                settings.autoBackupLastError.take(200)
+        }
     }
 
     private fun safeWorkdays(workdays: Set<DayOfWeek>): Set<DayOfWeek> =
         workdays.takeIf(Set<DayOfWeek>::isNotEmpty) ?: UserSettings().workdays
+
+    private fun normalizeHolidayPay(settings: HolidayPaySettings): HolidayPaySettings =
+        settings.copy(
+            multiplierBp = settings.multiplierBp.coerceIn(
+                HolidayPaySettings.MIN_MULTIPLIER_BP,
+                HolidayPaySettings.MAX_MULTIPLIER_BP,
+            ),
+            dates = settings.dates
+                .sorted()
+                .take(HolidayPaySettings.MAX_DATES)
+                .toSet(),
+        )
 
     /**
      * Appearance and experiments are app-wide. Work-specific values stay in
@@ -592,6 +900,9 @@ class SettingsRepository(
         preferences: Preferences,
     ): UserSettings = copy(
         reduceMotion = preferences[Keys.REDUCE_MOTION] ?: reduceMotion,
+        themeMode = ThemeMode.fromStored(preferences[Keys.THEME_MODE]),
+        dynamicColorEnabled =
+            preferences[Keys.DYNAMIC_COLOR_ENABLED] ?: dynamicColorEnabled,
         liquidGlassEnabled =
             preferences[Keys.LIQUID_GLASS_ENABLED] ?: liquidGlassEnabled,
         topBarBackgroundOpacityPercent = SurfaceOpacity.normalize(
@@ -615,6 +926,29 @@ class SettingsRepository(
         miuixExperimentalEnabled =
             preferences[Keys.MIUIX_EXPERIMENTAL_ENABLED]
                 ?: miuixExperimentalEnabled,
+        recordTemplatesEnabled =
+            preferences[Keys.RECORD_TEMPLATES_ENABLED]
+                ?: recordTemplatesEnabled,
+        shiftTemplateApplyEnabled =
+            preferences[Keys.SHIFT_TEMPLATE_APPLY_ENABLED]
+                ?: shiftTemplateApplyEnabled,
+        autoBackupEnabled =
+            preferences[Keys.AUTO_BACKUP_ENABLED] ?: autoBackupEnabled,
+        autoBackupDirectoryUri =
+            preferences[Keys.AUTO_BACKUP_DIRECTORY_URI]
+                ?: autoBackupDirectoryUri,
+        autoBackupIntervalDays =
+            (preferences[Keys.AUTO_BACKUP_INTERVAL_DAYS]
+                ?: autoBackupIntervalDays).coerceIn(1, 90),
+        autoBackupRetentionCount =
+            (preferences[Keys.AUTO_BACKUP_RETENTION_COUNT]
+                ?: autoBackupRetentionCount).coerceIn(2, 30),
+        autoBackupLastSuccessEpochMillis =
+            preferences[Keys.AUTO_BACKUP_LAST_SUCCESS_EPOCH_MILLIS]
+                ?: autoBackupLastSuccessEpochMillis,
+        autoBackupLastError =
+            preferences[Keys.AUTO_BACKUP_LAST_ERROR]
+                ?: autoBackupLastError,
     )
 
     private fun writeGlobalAppPreferences(
@@ -622,6 +956,8 @@ class SettingsRepository(
         settings: UserSettings,
     ) {
         preferences[Keys.REDUCE_MOTION] = settings.reduceMotion
+        preferences[Keys.THEME_MODE] = settings.themeMode.name
+        preferences[Keys.DYNAMIC_COLOR_ENABLED] = settings.dynamicColorEnabled
         preferences[Keys.LIQUID_GLASS_ENABLED] = settings.liquidGlassEnabled
         preferences[Keys.TOP_BAR_BACKGROUND_OPACITY_PERCENT] =
             SurfaceOpacity.normalize(settings.topBarBackgroundOpacityPercent)
@@ -633,6 +969,30 @@ class SettingsRepository(
             LiquidGlassIntensity.normalize(settings.liquidGlassIntensityPercent)
         preferences[Keys.MIUIX_EXPERIMENTAL_ENABLED] =
             settings.miuixExperimentalEnabled
+        preferences[Keys.RECORD_TEMPLATES_ENABLED] =
+            settings.recordTemplatesEnabled
+        preferences[Keys.SHIFT_TEMPLATE_APPLY_ENABLED] =
+            settings.shiftTemplateApplyEnabled
+        preferences[Keys.AUTO_BACKUP_ENABLED] = settings.autoBackupEnabled
+        if (settings.autoBackupDirectoryUri.isBlank()) {
+            preferences.remove(Keys.AUTO_BACKUP_DIRECTORY_URI)
+        } else {
+            preferences[Keys.AUTO_BACKUP_DIRECTORY_URI] =
+                settings.autoBackupDirectoryUri.take(2_048)
+        }
+        preferences[Keys.AUTO_BACKUP_INTERVAL_DAYS] =
+            settings.autoBackupIntervalDays.coerceIn(1, 90)
+        preferences[Keys.AUTO_BACKUP_RETENTION_COUNT] =
+            settings.autoBackupRetentionCount.coerceIn(2, 30)
+        settings.autoBackupLastSuccessEpochMillis?.let {
+            preferences[Keys.AUTO_BACKUP_LAST_SUCCESS_EPOCH_MILLIS] = it
+        } ?: preferences.remove(Keys.AUTO_BACKUP_LAST_SUCCESS_EPOCH_MILLIS)
+        if (settings.autoBackupLastError.isBlank()) {
+            preferences.remove(Keys.AUTO_BACKUP_LAST_ERROR)
+        } else {
+            preferences[Keys.AUTO_BACKUP_LAST_ERROR] =
+                settings.autoBackupLastError.take(200)
+        }
     }
 
     private object Keys {
@@ -646,24 +1006,38 @@ class SettingsRepository(
         val INCOME_MODE = stringPreferencesKey("income_mode")
         val HOURLY_RATE_CENTS = intPreferencesKey("hourly_rate_cents")
         val MONTHLY_SALARY_CENTS = intPreferencesKey("monthly_salary_cents")
+        val WEEKLY_SALARY_CENTS = intPreferencesKey("weekly_salary_cents")
+        val WEEK_STARTS_ON = intPreferencesKey("week_starts_on")
         val WORKDAY_OVERTIME_MULTIPLIER_BP =
             intPreferencesKey("workday_overtime_multiplier_bp")
         val OFFDAY_OVERTIME_MULTIPLIER_BP =
             intPreferencesKey("offday_overtime_multiplier_bp")
+        val WORKDAY_OVERTIME_HOURLY_RATE_CENTS =
+            intPreferencesKey("workday_overtime_hourly_rate_cents")
+        val OFFDAY_OVERTIME_HOURLY_RATE_CENTS =
+            intPreferencesKey("offday_overtime_hourly_rate_cents")
+        val HOLIDAY_PAY_ENABLED = booleanPreferencesKey("holiday_pay_enabled")
+        val HOLIDAY_PAY_MULTIPLIER_BP =
+            intPreferencesKey("holiday_pay_multiplier_bp")
+        val HOLIDAY_PAY_DATES = stringPreferencesKey("holiday_pay_dates")
         val FIXED_ALLOWANCE_CENTS = intPreferencesKey("fixed_allowance_cents")
         val ATTENDANCE_BONUS_CENTS = intPreferencesKey("attendance_bonus_cents")
         val MEAL_ALLOWANCE_CENTS = intPreferencesKey("meal_allowance_cents")
         val TRANSPORT_ALLOWANCE_CENTS = intPreferencesKey("transport_allowance_cents")
         val DEDUCTION_CENTS = intPreferencesKey("deduction_cents")
+        val CUSTOM_INCOME_RULES = stringPreferencesKey("custom_income_rules")
         val MONTHLY_INCOME_TARGET_CENTS =
             intPreferencesKey("monthly_income_target_cents")
         val MONTHLY_TARGET_MINUTES = intPreferencesKey("monthly_target_minutes")
+        val GOAL_PERIOD_MODE = stringPreferencesKey("goal_period_mode")
         val PAY_CYCLE_START_DAY = intPreferencesKey("pay_cycle_start_day")
         val PAY_CYCLE_END_DAY = intPreferencesKey("pay_cycle_end_day")
         val DEFAULT_TIME_ENTRY_MODE = stringPreferencesKey("default_time_entry_mode")
         val TIME_ROUNDING_MINUTES = intPreferencesKey("time_rounding_minutes")
         val DAY_EDITOR_PRESENTATION = stringPreferencesKey("day_editor_presentation")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
         val LIQUID_GLASS_ENABLED = booleanPreferencesKey("liquid_glass_enabled")
         val TOP_BAR_BACKGROUND_OPACITY_PERCENT =
             intPreferencesKey("top_bar_background_opacity_percent")
@@ -679,6 +1053,10 @@ class SettingsRepository(
             intPreferencesKey("liquid_glass_bottom_opacity_percent")
         val MIUIX_EXPERIMENTAL_ENABLED =
             booleanPreferencesKey("miuix_experimental_enabled")
+        val RECORD_TEMPLATES_ENABLED =
+            booleanPreferencesKey("record_templates_enabled")
+        val SHIFT_TEMPLATE_APPLY_ENABLED =
+            booleanPreferencesKey("shift_template_apply_enabled")
         val END_OF_DAY_REMINDER_ENABLED =
             booleanPreferencesKey("end_of_day_reminder_enabled")
         val END_OF_DAY_REMINDER_MINUTE_OF_DAY =
@@ -694,6 +1072,19 @@ class SettingsRepository(
             longPreferencesKey("backup_reminder_anchor_epoch_day")
         val ROTATION_SEQUENCE = stringPreferencesKey("rotation_sequence")
         val ROTATION_ANCHOR_DATE = stringPreferencesKey("rotation_anchor_date")
+        val PAYROLL_SETTLEMENTS = stringPreferencesKey("payroll_settlements")
+        val RECORD_TEMPLATES = stringPreferencesKey("record_templates")
+        val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val AUTO_BACKUP_DIRECTORY_URI =
+            stringPreferencesKey("auto_backup_directory_uri")
+        val AUTO_BACKUP_INTERVAL_DAYS =
+            intPreferencesKey("auto_backup_interval_days")
+        val AUTO_BACKUP_RETENTION_COUNT =
+            intPreferencesKey("auto_backup_retention_count")
+        val AUTO_BACKUP_LAST_SUCCESS_EPOCH_MILLIS =
+            longPreferencesKey("auto_backup_last_success_epoch_millis")
+        val AUTO_BACKUP_LAST_ERROR =
+            stringPreferencesKey("auto_backup_last_error")
 
         fun profileSettings(profileId: String) =
             stringPreferencesKey("$PROFILE_SETTINGS_PREFIX$profileId")

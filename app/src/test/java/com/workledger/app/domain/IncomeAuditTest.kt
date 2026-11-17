@@ -62,8 +62,12 @@ class IncomeAuditTest {
                 income.leavePayCents +
                 income.allowancePayCents +
                 income.oneTimeIncomeCents
-            val net = (gross - income.deductionCents - income.oneTimeDeductionCents)
-                .coerceAtLeast(0)
+            val net = (
+                gross -
+                    income.deductionCents -
+                    income.customDeductionCents -
+                    income.oneTimeDeductionCents
+                ).coerceAtLeast(0)
 
             assertEquals(1, insight.summary.workingDays)
             assertEquals(1, income.oneTimeAdjustmentCount)
@@ -144,7 +148,9 @@ class IncomeAuditTest {
         val gross = income.totalPayCents +
             income.allowancePayCents +
             income.oneTimeIncomeCents
-        val deductions = income.deductionCents + income.oneTimeDeductionCents
+        val deductions = income.deductionCents +
+            income.customDeductionCents +
+            income.oneTimeDeductionCents
 
         assertEquals(gross - deductions, income.expectedPayCents)
         assertEquals(7_100L, deductions)

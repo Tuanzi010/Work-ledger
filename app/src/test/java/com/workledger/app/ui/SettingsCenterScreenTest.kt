@@ -12,7 +12,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import com.workledger.app.domain.UserSettings
+import com.workledger.app.domain.ThemeMode
 import com.workledger.app.ui.theme.WorkLedgerTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -124,6 +126,117 @@ class SettingsCenterScreenTest {
         composeRule.onNodeWithTag("settings_search_result_restore_backup")
             .performScrollTo()
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun themeModePickerAppliesManualDarkSelection() {
+        var selectedMode by mutableStateOf(ThemeMode.SYSTEM)
+        var receivedMode: ThemeMode? = null
+        composeRule.setContent {
+            WorkLedgerTheme(themeMode = selectedMode) {
+                SettingsCenterScreen(
+                    settings = UserSettings(
+                        onboardingComplete = true,
+                        themeMode = selectedMode,
+                    ),
+                    appLockEnabled = false,
+                    refreshRateLabel = "自动选择设备最高刷新率",
+                    onBack = {},
+                    onOpenExperimental = {},
+                    onReduceMotionChanged = {},
+                    onThemeModeChanged = { mode ->
+                        receivedMode = mode
+                        selectedMode = mode
+                    },
+                    onOpenProfiles = {},
+                    onOpenReminders = {},
+                    onOpenSecurity = {},
+                    onOpenDataHealth = {},
+                    onExportBackup = {},
+                    onExportSettingsBackup = {},
+                    onExportEncryptedBackup = {},
+                    onImportBackup = {},
+                    onExportCsv = {},
+                    onImportCsv = {},
+                    onOpenAbout = {},
+                    onOpenProjectAbout = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_theme_mode")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.onNodeWithTag("theme_mode_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_mode_option_dark")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(ThemeMode.DARK, receivedMode)
+    }
+
+    @Test
+    fun quickEntrySwitchesShowManagementOnlyWhenEnabled() {
+        var settings by mutableStateOf(
+            UserSettings(onboardingComplete = true),
+        )
+        var manageClicks = 0
+        composeRule.setContent {
+            WorkLedgerTheme {
+                SettingsCenterScreen(
+                    settings = settings,
+                    appLockEnabled = false,
+                    refreshRateLabel = "自动选择设备最高刷新率",
+                    onBack = {},
+                    onOpenExperimental = {},
+                    onReduceMotionChanged = {},
+                    onRecordTemplatesEnabledChanged = { enabled ->
+                        settings = settings.copy(recordTemplatesEnabled = enabled)
+                    },
+                    onShiftTemplateApplyEnabledChanged = { enabled ->
+                        settings = settings.copy(
+                            shiftTemplateApplyEnabled = enabled,
+                        )
+                    },
+                    onOpenRecordTemplates = { manageClicks++ },
+                    onOpenProfiles = {},
+                    onOpenReminders = {},
+                    onOpenSecurity = {},
+                    onOpenDataHealth = {},
+                    onExportBackup = {},
+                    onExportSettingsBackup = {},
+                    onExportEncryptedBackup = {},
+                    onImportBackup = {},
+                    onExportCsv = {},
+                    onImportCsv = {},
+                    onOpenAbout = {},
+                    onOpenProjectAbout = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_manage_record_templates")
+            .assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_record_templates_enabled")
+            .performScrollTo()
+            .assertIsOff()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_record_templates_enabled").assertIsOn()
+        composeRule.onNodeWithTag("settings_manage_record_templates")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.runOnIdle { assertEquals(1, manageClicks) }
+
+        composeRule.onNodeWithTag("settings_shift_template_apply_enabled")
+            .performScrollTo()
+            .assertIsOff()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_shift_template_apply_enabled").assertIsOn()
     }
 
     @Test

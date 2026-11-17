@@ -9,6 +9,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -44,9 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -71,12 +70,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
-import com.workledger.app.BuildConfig
 import com.workledger.app.R
+import com.workledger.app.ui.theme.ElevatedBackground
 import com.workledger.app.ui.theme.IosBlue
 import com.workledger.app.ui.theme.IosLabel
 import com.workledger.app.ui.theme.IosSecondaryLabel
+import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
+import com.workledger.app.ui.theme.LocalLedgerDarkTheme
+import com.workledger.app.ui.theme.LocalReduceMotion
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -97,17 +99,10 @@ fun ProjectAboutScreen(
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+    val darkTheme = LocalLedgerDarkTheme.current
+    val reduceMotion = LocalReduceMotion.current
+    val scrollState = rememberScrollState()
     var showLicenseDialog by rememberSaveable { mutableStateOf(false) }
-    val colorFlow = rememberInfiniteTransition(label = "project-color-flow")
-    val flowPhase by colorFlow.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 24_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "project-color-phase",
-    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -117,76 +112,13 @@ fun ProjectAboutScreen(
         val contentHeight = (maxHeight - 56.dp).coerceAtLeast(0.dp)
         val heroShift = (maxHeight * 0.058f).coerceIn(36.dp, 60.dp)
         val linkSectionGap = if (contentHeight < 720.dp) 84.dp else 126.dp
-        Box(
+        ProjectAtmosphere(
+            darkTheme = darkTheme,
+            reduceMotion = reduceMotion,
+            scrollState = scrollState,
+            heroShift = heroShift,
             modifier = Modifier
-                .fillMaxSize()
-                .blur(
-                    radius = 34.dp,
-                    edgeTreatment = BlurredEdgeTreatment.Unbounded,
-                )
-            .drawBehind {
-                drawRect(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFFFFFDFF),
-                            Color(0xFFF7FAFF),
-                            Color(0xFFFFF7FB),
-                        ),
-                    ),
-                )
-                val angle = flowPhase * 2f * PI.toFloat()
-                fun blob(
-                    color: Color,
-                    x: Float,
-                    y: Float,
-                    radius: Float,
-                ) {
-                    val center = Offset(size.width * x, size.height * y)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                color.copy(alpha = 0.58f),
-                                color.copy(alpha = 0.24f),
-                                Color.Transparent,
-                            ),
-                            center = center,
-                            radius = size.width * radius,
-                        ),
-                        radius = size.width * radius,
-                        center = center,
-                    )
-                }
-                blob(
-                    color = Color(0xFF8CC5FF),
-                    x = 0.26f + 0.18f * cos(angle),
-                    y = 0.24f + 0.10f * sin(angle),
-                    radius = 0.78f,
-                )
-                blob(
-                    color = Color(0xFFC9B8FF),
-                    x = 0.76f - 0.16f * cos(angle + 2.1f),
-                    y = 0.54f + 0.12f * sin(angle + 2.1f),
-                    radius = 0.72f,
-                )
-                blob(
-                    color = Color(0xFFFFB8D2),
-                    x = 0.42f + 0.22f * sin(angle + 4.2f),
-                    y = 0.88f - 0.08f * cos(angle + 4.2f),
-                    radius = 0.82f,
-                )
-                drawRect(Color.White.copy(alpha = 0.20f))
-            },
-        )
-        FlowingGithubBackdrop(
-            phase = flowPhase,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = 8.dp + heroShift)
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 520.dp)
-                .aspectRatio(1f)
-                .alpha(0.48f)
-                .testTag("project_github_backdrop"),
+                .fillMaxSize(),
         )
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Row(
@@ -212,7 +144,11 @@ fun ProjectAboutScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.62f)),
+                            .background(
+                                ElevatedBackground.copy(
+                                    alpha = if (darkTheme) 0.78f else 0.62f,
+                                ),
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -232,7 +168,7 @@ fun ProjectAboutScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(scrollState)
                         .navigationBarsPadding()
                         .padding(horizontal = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -257,13 +193,18 @@ fun ProjectAboutScreen(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.sp,
                     ),
-                    color = Color(0xFF5A4A86),
+                    color = if (darkTheme) {
+                        Color(0xFFE6E0FA)
+                    } else {
+                        Color(0xFF5A4A86)
+                    },
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "v${BuildConfig.VERSION_NAME}",
+                    text = BuildIdentity.versionLabel,
+                    modifier = Modifier.testTag("project_build_identity"),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = Color(0xFF7D7690),
+                    color = IosSecondaryLabel,
                 )
                 Spacer(Modifier.height(linkSectionGap))
 
@@ -287,7 +228,9 @@ fun ProjectAboutScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
-                    color = Color.White.copy(alpha = 0.76f),
+                    color = ElevatedBackground.copy(
+                        alpha = if (darkTheme) 0.90f else 0.76f,
+                    ),
                 ) {
                     Column {
                         ProjectLinkRow(
@@ -371,9 +314,129 @@ fun LedgerAppIcon(
 }
 
 @Composable
+private fun ProjectAtmosphere(
+    darkTheme: Boolean,
+    reduceMotion: Boolean,
+    scrollState: ScrollState,
+    heroShift: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val colorFlow = rememberInfiniteTransition(label = "project-color-flow")
+    val animatedPhase by colorFlow.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 24_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "project-color-phase",
+    )
+    val flowPhase = if (reduceMotion || scrollState.isScrollInProgress) {
+        0.18f
+    } else {
+        animatedPhase
+    }
+
+    Box(
+        modifier = modifier.drawBehind {
+            drawRect(
+                Brush.verticalGradient(
+                    colors = if (darkTheme) {
+                        listOf(
+                            Color(0xFF111318),
+                            Color(0xFF161A21),
+                            Color(0xFF1B171D),
+                        )
+                    } else {
+                        listOf(
+                            Color(0xFFFFFDFF),
+                            Color(0xFFF7FAFF),
+                            Color(0xFFFFF7FB),
+                        )
+                    },
+                ),
+            )
+            val angle = flowPhase * 2f * PI.toFloat()
+            fun blob(
+                color: Color,
+                x: Float,
+                y: Float,
+                radius: Float,
+            ) {
+                val center = Offset(size.width * x, size.height * y)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            color.copy(alpha = 0.58f),
+                            color.copy(alpha = 0.24f),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                        radius = size.width * radius,
+                    ),
+                    radius = size.width * radius,
+                    center = center,
+                )
+            }
+            blob(
+                color = if (darkTheme) {
+                    Color(0xFF295D91)
+                } else {
+                    Color(0xFF8CC5FF)
+                },
+                x = 0.26f + 0.18f * cos(angle),
+                y = 0.24f + 0.10f * sin(angle),
+                radius = 0.78f,
+            )
+            blob(
+                color = if (darkTheme) {
+                    Color(0xFF524D88)
+                } else {
+                    Color(0xFFC9B8FF)
+                },
+                x = 0.76f - 0.16f * cos(angle + 2.1f),
+                y = 0.54f + 0.12f * sin(angle + 2.1f),
+                radius = 0.72f,
+            )
+            blob(
+                color = if (darkTheme) {
+                    Color(0xFF7B3F59)
+                } else {
+                    Color(0xFFFFB8D2)
+                },
+                x = 0.42f + 0.22f * sin(angle + 4.2f),
+                y = 0.88f - 0.08f * cos(angle + 4.2f),
+                radius = 0.82f,
+            )
+            drawRect(
+                if (darkTheme) {
+                    Color(0xFF0B0D11).copy(alpha = 0.12f)
+                } else {
+                    Color.White.copy(alpha = 0.20f)
+                },
+            )
+        },
+    ) {
+        FlowingGithubBackdrop(
+            phase = flowPhase,
+            dark = darkTheme,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = 8.dp + heroShift)
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 520.dp)
+                .aspectRatio(1f)
+                .alpha(0.48f)
+                .testTag("project_github_backdrop"),
+        )
+    }
+}
+
+@Composable
 private fun FlowingGithubBackdrop(
     phase: Float,
     modifier: Modifier = Modifier,
+    dark: Boolean = false,
 ) {
     val painter = painterResource(R.drawable.ic_github)
     Canvas(modifier = modifier) {
@@ -396,11 +459,19 @@ private fun FlowingGithubBackdrop(
             }
             drawRect(
                 brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF79AEFF),
-                        Color(0xFFB4A0FF),
-                        Color(0xFFFFA8CC),
-                    ),
+                    colors = if (dark) {
+                        listOf(
+                            Color(0xFF4C86C9),
+                            Color(0xFF7B6DB2),
+                            Color(0xFFB9668B),
+                        )
+                    } else {
+                        listOf(
+                            Color(0xFF79AEFF),
+                            Color(0xFFB4A0FF),
+                            Color(0xFFFFA8CC),
+                        )
+                    },
                     start = start,
                     end = end,
                 ),
@@ -418,10 +489,13 @@ private fun ProjectLinkCard(
     testTag: String,
     onClick: () -> Unit,
 ) {
+    val darkTheme = LocalLedgerDarkTheme.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
-        color = Color.White.copy(alpha = 0.76f),
+        color = ElevatedBackground.copy(
+            alpha = if (darkTheme) 0.90f else 0.76f,
+        ),
     ) {
         ProjectLinkRow(
             title = title,
@@ -494,6 +568,6 @@ private fun ProjectDivider() {
             .fillMaxWidth()
             .padding(start = 20.dp)
             .height(0.5.dp)
-            .background(Color(0xFF1C1C1E).copy(alpha = 0.08f)),
+            .background(IosSeparator.copy(alpha = 0.72f)),
     )
 }

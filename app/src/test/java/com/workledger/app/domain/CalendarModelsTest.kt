@@ -253,7 +253,7 @@ class CalendarModelsTest {
     }
 
     @Test
-    fun conflictNotice_explainsOfficialHolidayConflictDeterministically() {
+    fun conflictNotice_customCalendarOverridesOfficialHolidaySilently() {
         val date = LocalDate.of(2026, 10, 2)
         val context = CalendarResolver.contextOf(
             date = date,
@@ -273,8 +273,7 @@ class CalendarModelsTest {
             templates = listOf(DefaultShiftTemplates.day),
         )
 
-        assertTrue(notice != null && notice.contains("官方国庆节"))
-        assertTrue(notice != null && notice.contains("按你的“项目上线”显示"))
+        assertNull(notice)
     }
 
     @Test
@@ -291,7 +290,7 @@ class CalendarModelsTest {
     }
 
     @Test
-    fun conflictNotice_warnsWhenDayOffOverlapsRotationShift() {
+    fun conflictNotice_customCalendarOverridesRotationShiftSilently() {
         val date = LocalDate.of(2026, 11, 2)
         val context = CalendarDayContext(
             date = date,
@@ -307,7 +306,7 @@ class CalendarModelsTest {
             templates = listOf(template),
         )
 
-        assertTrue(notice != null && notice.contains("轮班计划"))
+        assertNull(notice)
     }
 
     @Test

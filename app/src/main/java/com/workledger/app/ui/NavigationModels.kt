@@ -12,6 +12,7 @@ enum class MainTab(
 enum class ProfileRoute {
     HOME,
     SETTINGS,
+    GLOBAL_SEARCH,
     EXPERIMENTAL,
     PROFILES,
     INCOME,
@@ -19,11 +20,13 @@ enum class ProfileRoute {
     WORK,
     SHIFT_TEMPLATES,
     TEMPLATE_EDITOR,
+    RECORD_TEMPLATES,
     ROTATION,
     HOLIDAYS,
     REMINDERS,
     SECURITY,
     DATA_HEALTH,
+    AUTO_BACKUP,
     ABOUT,
     PROJECT_ABOUT,
     OPEN_SOURCE,
@@ -34,4 +37,5 @@ enum class StatisticsRoute {
     HOME,
     RECORDS,
     REPORTS,
+    CLOSE_OUT,
 }

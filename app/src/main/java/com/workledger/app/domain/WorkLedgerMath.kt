@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -36,6 +37,19 @@ object WorkLedgerMath {
             .toInt()
         if (rawMinutes > MAX_DAY_MINUTES) return null
         return snapToHalfHour(rawMinutes)
+    }
+
+    /** Parses a duration without snapping to 30-minute increments. */
+    fun parseDurationHoursToMinutes(input: String): Int? {
+        val normalized = input.trim().replace(',', '.')
+        if (normalized.isBlank()) return null
+        val hours = normalized.toBigDecimalOrNull() ?: return null
+        if (hours < BigDecimal.ZERO) return null
+        val minutes = hours
+            .multiply(BigDecimal(MINUTES_PER_HOUR))
+            .setScale(0, RoundingMode.HALF_UP)
+        if (minutes > BigDecimal.valueOf(MAX_DAY_MINUTES.toLong())) return null
+        return minutes.toInt()
     }
 
     fun formatHours(minutes: Int): String {
@@ -166,13 +180,53 @@ object WorkLedgerMath {
             .toPlainString()}×"
     }
 
+    fun parseMultiplierToBasisPoints(input: String): Int? {
+        return parseMultiplierToBasisPoints(input, maxBasisPoints = 500)
+    }
+
+    /** Holiday multipliers may be configured above the normal 5x overtime cap. */
+    fun parseHolidayMultiplierToBasisPoints(input: String): Int? {
+        return parseMultiplierToBasisPoints(
+            input = input,
+            maxBasisPoints = HolidayPaySettings.MAX_MULTIPLIER_BP,
+        )
+    }
+
+    private fun parseMultiplierToBasisPoints(
+        input: String,
+        maxBasisPoints: Int,
+    ): Int? {
+        val normalized = input
+            .trim()
+            .removeSuffix("×")
+            .removeSuffix("x")
+            .replace(',', '.')
+        if (normalized.isBlank()) return null
+        val multiplier = normalized.toBigDecimalOrNull() ?: return null
+        val basisPoints = multiplier
+            .movePointRight(2)
+            .setScale(0, RoundingMode.HALF_UP)
+        if (basisPoints < BigDecimal.valueOf(
+                HolidayPaySettings.MIN_MULTIPLIER_BP.toLong(),
+            )
+        ) {
+            return null
+        }
+        if (basisPoints > BigDecimal.valueOf(maxBasisPoints.toLong())) return null
+        return basisPoints.toInt()
+    }
+
     fun effectiveOvertimeMinutes(
         day: WorkDay,
         standardMinutes: Int,
         workdays: Set<DayOfWeek>? = null,
+        isScheduledWorkday: Boolean? = null,
     ): Int {
         if (day.status != DayStatus.WORKING) return 0
-        val automaticOvertime = if (workdays != null && day.date.dayOfWeek !in workdays) {
+        val scheduled = isScheduledWorkday
+            ?: workdays?.contains(day.date.dayOfWeek)
+            ?: true
+        val automaticOvertime = if (!scheduled) {
             day.totalMinutes
         } else {
             maxOf(0, day.totalMinutes - standardMinutes)
@@ -249,12 +303,38 @@ object WorkLedgerMath {
         start: LocalDate,
         end: LocalDate,
         workdays: Set<DayOfWeek>,
+    ): Int = plannedDaysWithOverrides(
+        start = start,
+        end = end,
+        workdays = workdays,
+        scheduledWorkdayOverrides = emptyMap(),
+    )
+
+    fun plannedDays(
+        start: LocalDate,
+        end: LocalDate,
+        workdays: Set<DayOfWeek>,
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean>,
+    ): Int = plannedDaysWithOverrides(
+        start = start,
+        end = end,
+        workdays = workdays,
+        scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+    )
+
+    private fun plannedDaysWithOverrides(
+        start: LocalDate,
+        end: LocalDate,
+        workdays: Set<DayOfWeek>,
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean>,
     ): Int {
         if (end.isBefore(start)) return 0
         var date = start
         var count = 0
         while (!date.isAfter(end)) {
-            if (date.dayOfWeek in workdays) count += 1
+            val scheduled = scheduledWorkdayOverrides[date]
+                ?: (date.dayOfWeek in workdays)
+            if (scheduled) count += 1
             date = date.plusDays(1)
         }
         return count
@@ -263,10 +343,20 @@ object WorkLedgerMath {
     fun derivedHourlyRateCents(
         settings: UserSettings,
         plannedDays: Int,
+    ): Int = when (settings.incomeMode) {
+        IncomeMode.HOURLY -> settings.hourlyRateCents.coerceAtLeast(0)
+        IncomeMode.MONTHLY -> monthlyDerivedHourlyRateCents(settings, plannedDays)
+        IncomeMode.WEEKLY -> weeklyDerivedHourlyRateCents(
+            config = settings.weeklyPayConfig(),
+            plannedDays = plannedDays,
+            standardMinutes = settings.standardMinutes,
+        )
+    }
+
+    private fun monthlyDerivedHourlyRateCents(
+        settings: UserSettings,
+        plannedDays: Int,
     ): Int {
-        if (settings.incomeMode != IncomeMode.MONTHLY) {
-            return settings.hourlyRateCents.coerceAtLeast(0)
-        }
         if (plannedDays <= 0 || settings.standardMinutes <= 0) return 0
         return BigDecimal.valueOf(settings.monthlySalaryCents.toLong())
             .multiply(BigDecimal(MINUTES_PER_HOUR))
@@ -284,9 +374,56 @@ object WorkLedgerMath {
     fun monthlyDailyRateCents(
         settings: UserSettings,
         plannedDays: Int,
+    ): Long = salaryDailyRateCents(
+        salaryCents = settings.monthlySalaryCents,
+        plannedDays = plannedDays,
+    )
+
+    private fun salaryDailyRateCents(
+        settings: UserSettings,
+        plannedDays: Int,
+    ): Long = when (settings.incomeMode) {
+        IncomeMode.MONTHLY -> monthlyDailyRateCents(settings, plannedDays)
+        IncomeMode.WEEKLY -> weeklyDailyRateCents(
+            settings.weeklyPayConfig(),
+            plannedDays,
+        )
+        IncomeMode.HOURLY -> 0L
+    }
+
+    fun weeklyDailyRateCents(
+        config: WeeklyPayConfig,
+        plannedDays: Int,
+    ): Long = salaryDailyRateCents(
+        salaryCents = config.normalizedWeeklySalaryCents,
+        plannedDays = plannedDays,
+    )
+
+    fun weeklyDerivedHourlyRateCents(
+        config: WeeklyPayConfig,
+        plannedDays: Int,
+        standardMinutes: Int,
+    ): Int {
+        if (plannedDays <= 0 || standardMinutes <= 0) return 0
+        return BigDecimal.valueOf(config.normalizedWeeklySalaryCents.toLong())
+            .multiply(BigDecimal(MINUTES_PER_HOUR))
+            .divide(
+                BigDecimal.valueOf(plannedDays.toLong())
+                    .multiply(BigDecimal.valueOf(standardMinutes.toLong())),
+                0,
+                RoundingMode.HALF_UP,
+            )
+            .toLong()
+            .coerceIn(0L, Int.MAX_VALUE.toLong())
+            .toInt()
+    }
+
+    private fun salaryDailyRateCents(
+        salaryCents: Int,
+        plannedDays: Int,
     ): Long {
         if (plannedDays <= 0) return 0
-        return BigDecimal.valueOf(settings.monthlySalaryCents.toLong())
+        return BigDecimal.valueOf(salaryCents.coerceAtLeast(0).toLong())
             .divide(BigDecimal.valueOf(plannedDays.toLong()), 0, RoundingMode.HALF_UP)
             .toLong()
     }
@@ -298,12 +435,17 @@ object WorkLedgerMath {
         hourlyRateCents: Int,
         workdayOvertimeMultiplierBp: Int,
         offdayOvertimeMultiplierBp: Int,
+        workdayOvertimeHourlyRateCents: Int = 0,
+        offdayOvertimeHourlyRateCents: Int = 0,
+        holidayPayMultiplierBp: Int? = null,
+        isScheduledWorkday: Boolean = day.date.dayOfWeek in workdays,
     ): DayIncome {
         if (day.status == DayStatus.LEAVE) {
             val paidMinutes = paidLeaveMinutes(
                 day = day,
                 standardMinutes = standardMinutes,
                 workdays = workdays,
+                isScheduledWorkday = isScheduledWorkday,
             )
             return DayIncome(
                 regularMinutes = 0,
@@ -328,21 +470,56 @@ object WorkLedgerMath {
                 overtimePayCents = 0,
             )
         }
-        val overtime = effectiveOvertimeMinutes(day, standardMinutes, workdays)
+        holidayPayMultiplierBp?.coerceIn(
+            HolidayPaySettings.MIN_MULTIPLIER_BP,
+            HolidayPaySettings.MAX_MULTIPLIER_BP,
+        )?.let { holidayMultiplier ->
+            val holidayMinutes = day.totalMinutes.coerceIn(0, MAX_DAY_MINUTES)
+            return DayIncome(
+                regularMinutes = 0,
+                overtimeMinutes = holidayMinutes,
+                overtimeMultiplierBp = holidayMultiplier,
+                regularPayCents = 0,
+                overtimePayCents = payForMinutes(
+                    minutes = holidayMinutes,
+                    hourlyRateCents = hourlyRateCents.coerceAtLeast(0),
+                    multiplierBp = holidayMultiplier,
+                ),
+                holidayPay = true,
+            )
+        }
+        val overtime = effectiveOvertimeMinutes(
+            day = day,
+            standardMinutes = standardMinutes,
+            workdays = workdays,
+            isScheduledWorkday = isScheduledWorkday,
+        )
         val regular = (day.totalMinutes - overtime).coerceAtLeast(0)
-        val multiplier = if (day.date.dayOfWeek in workdays) {
+        val isWorkday = isScheduledWorkday
+        val multiplier = if (isWorkday) {
             workdayOvertimeMultiplierBp
         } else {
             offdayOvertimeMultiplierBp
+        }.coerceAtLeast(0)
+        val fixedOvertimeRate = if (isWorkday) {
+            workdayOvertimeHourlyRateCents
+        } else {
+            offdayOvertimeHourlyRateCents
         }.coerceAtLeast(0)
         val rate = hourlyRateCents.coerceAtLeast(0)
 
         return DayIncome(
             regularMinutes = regular,
             overtimeMinutes = overtime,
-            overtimeMultiplierBp = multiplier,
+            overtimeMultiplierBp = if (fixedOvertimeRate > 0) 100 else multiplier,
             regularPayCents = payForMinutes(regular, rate, 100),
-            overtimePayCents = payForMinutes(overtime, rate, multiplier),
+            overtimePayCents = if (fixedOvertimeRate > 0) {
+                payForMinutes(overtime, fixedOvertimeRate, 100)
+            } else {
+                payForMinutes(overtime, rate, multiplier)
+            },
+            overtimeHourlyRateCents =
+                fixedOvertimeRate.takeIf { it > 0 },
         )
     }
 
@@ -350,7 +527,12 @@ object WorkLedgerMath {
         day: WorkDay,
         settings: UserSettings,
         plannedDayCount: Int? = null,
+        holidayPayMultiplierBp: Int? =
+            settings.holidayPay.effectiveMultiplier(day.date),
+        isScheduledWorkday: Boolean? = null,
     ): DayIncome {
+        val scheduled = isScheduledWorkday
+            ?: (day.date.dayOfWeek in settings.workdays)
         if (settings.incomeMode == IncomeMode.HOURLY) {
             return calculateDayIncome(
                 day = day,
@@ -359,6 +541,12 @@ object WorkLedgerMath {
                 hourlyRateCents = settings.hourlyRateCents,
                 workdayOvertimeMultiplierBp = settings.workdayOvertimeMultiplierBp,
                 offdayOvertimeMultiplierBp = settings.offdayOvertimeMultiplierBp,
+                workdayOvertimeHourlyRateCents =
+                    settings.workdayOvertimeHourlyRateCents,
+                offdayOvertimeHourlyRateCents =
+                    settings.offdayOvertimeHourlyRateCents,
+                holidayPayMultiplierBp = holidayPayMultiplierBp,
+                isScheduledWorkday = scheduled,
             )
         }
         if (day.status == DayStatus.LEAVE) {
@@ -369,8 +557,9 @@ object WorkLedgerMath {
                 day = day,
                 standardMinutes = settings.standardMinutes,
                 workdays = settings.workdays,
+                isScheduledWorkday = scheduled,
             )
-            val dailyRate = monthlyDailyRateCents(settings, cyclePlannedDays)
+            val dailyRate = salaryDailyRateCents(settings, cyclePlannedDays)
             val leavePay = if (paidMinutes > 0) {
                 BigDecimal.valueOf(dailyRate)
                     .multiply(
@@ -407,22 +596,44 @@ object WorkLedgerMath {
         val cyclePlannedDays = plannedDayCount
             ?: plannedDays(cycle.start, cycle.end, settings.workdays)
         val hourlyRate = derivedHourlyRateCents(settings, cyclePlannedDays)
+        holidayPayMultiplierBp?.coerceIn(
+            HolidayPaySettings.MIN_MULTIPLIER_BP,
+            HolidayPaySettings.MAX_MULTIPLIER_BP,
+        )?.let { holidayMultiplier ->
+            val holidayMinutes = day.totalMinutes.coerceIn(0, MAX_DAY_MINUTES)
+            return DayIncome(
+                regularMinutes = 0,
+                overtimeMinutes = holidayMinutes,
+                overtimeMultiplierBp = holidayMultiplier,
+                regularPayCents = 0,
+                overtimePayCents = payForMinutes(
+                    minutes = holidayMinutes,
+                    hourlyRateCents = hourlyRate,
+                    multiplierBp = holidayMultiplier,
+                ),
+                holidayPay = true,
+            )
+        }
         val overtime = effectiveOvertimeMinutes(
             day = day,
             standardMinutes = settings.standardMinutes,
             workdays = settings.workdays,
+            isScheduledWorkday = scheduled,
         )
         val regular = (day.totalMinutes - overtime).coerceAtLeast(0)
-        val multiplier = if (day.date.dayOfWeek in settings.workdays) {
+        val isWorkday = scheduled
+        val multiplier = if (isWorkday) {
             settings.workdayOvertimeMultiplierBp
         } else {
             settings.offdayOvertimeMultiplierBp
         }.coerceAtLeast(0)
-        val dailyRate = monthlyDailyRateCents(settings, cyclePlannedDays)
-        val basePay = if (
-            day.date.dayOfWeek in settings.workdays &&
-            settings.standardMinutes > 0
-        ) {
+        val fixedOvertimeRate = if (isWorkday) {
+            settings.workdayOvertimeHourlyRateCents
+        } else {
+            settings.offdayOvertimeHourlyRateCents
+        }.coerceAtLeast(0)
+        val dailyRate = salaryDailyRateCents(settings, cyclePlannedDays)
+        val basePay = if (scheduled && settings.standardMinutes > 0) {
             BigDecimal.valueOf(dailyRate)
                 .multiply(BigDecimal.valueOf(regular.toLong()))
                 .divide(
@@ -439,12 +650,66 @@ object WorkLedgerMath {
         return DayIncome(
             regularMinutes = regular,
             overtimeMinutes = overtime,
-            overtimeMultiplierBp = multiplier,
+            overtimeMultiplierBp = if (fixedOvertimeRate > 0) 100 else multiplier,
             regularPayCents = basePay,
-            overtimePayCents = payForMinutes(overtime, hourlyRate, multiplier),
+            overtimePayCents = if (fixedOvertimeRate > 0) {
+                payForMinutes(overtime, fixedOvertimeRate, 100)
+            } else {
+                payForMinutes(overtime, hourlyRate, multiplier)
+            },
+            overtimeHourlyRateCents =
+                fixedOvertimeRate.takeIf { it > 0 },
         )
     }
 
+    /**
+     * Weekly-pay evaluator shared by income settings, statistics, forecasts,
+     * reports and closeouts. v1.2.0 exposes it as a first-class income mode.
+     */
+    fun calculateWeeklyPay(
+        days: Collection<WorkDay>,
+        settings: UserSettings,
+        cycle: PayCycle,
+        config: WeeklyPayConfig,
+        adjustments: List<IncomeAdjustment> = emptyList(),
+        holidayPayMultipliers: Map<LocalDate, Int> =
+            settings.holidayPayMultipliers(),
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+    ): WeeklyPayCalculation {
+        val plannedWorkdays = plannedDaysWithOverrides(
+            start = cycle.start,
+            end = cycle.end,
+            workdays = settings.workdays,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+        )
+        val dailyRate = weeklyDailyRateCents(config, plannedWorkdays)
+        val derivedHourlyRate = weeklyDerivedHourlyRateCents(
+            config = config,
+            plannedDays = plannedWorkdays,
+            standardMinutes = settings.standardMinutes,
+        )
+        val salarySettings = settings.copy(
+            incomeMode = IncomeMode.WEEKLY,
+            weeklySalaryCents = config.normalizedWeeklySalaryCents,
+            weekStartsOn = config.weekStartsOn,
+        )
+        val income = calculateIncomeForSettings(
+            days = days,
+            settings = salarySettings,
+            cycle = cycle,
+            adjustments = adjustments,
+            holidayPayMultipliers = holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+        )
+        return WeeklyPayCalculation(
+            cycle = cycle,
+            weeklySalaryCents = config.normalizedWeeklySalaryCents,
+            plannedWorkdays = plannedWorkdays,
+            dailyRateCents = dailyRate,
+            derivedHourlyRateCents = derivedHourlyRate,
+            income = income,
+        )
+    }
     fun calculateIncome(
         days: Collection<WorkDay>,
         standardMinutes: Int,
@@ -452,15 +717,18 @@ object WorkLedgerMath {
         hourlyRateCents: Int,
         workdayOvertimeMultiplierBp: Int,
         offdayOvertimeMultiplierBp: Int,
+        holidayPayMultipliers: Map<LocalDate, Int> = emptyMap(),
     ): IncomeSummary {
         var regularMinutes = 0
         var overtimeMinutes = 0
         var workdayOvertimeMinutes = 0
         var offdayOvertimeMinutes = 0
+        var holidayOvertimeMinutes = 0
         var regularPayCents = 0L
         var overtimePayCents = 0L
         var workdayOvertimePayCents = 0L
         var offdayOvertimePayCents = 0L
+        var holidayOvertimePayCents = 0L
         var paidLeaveMinutes = 0
         var leavePayCents = 0L
 
@@ -472,6 +740,7 @@ object WorkLedgerMath {
                 hourlyRateCents = hourlyRateCents,
                 workdayOvertimeMultiplierBp = workdayOvertimeMultiplierBp,
                 offdayOvertimeMultiplierBp = offdayOvertimeMultiplierBp,
+                holidayPayMultiplierBp = holidayPayMultipliers[day.date],
             )
             if (day.status == DayStatus.LEAVE) {
                 paidLeaveMinutes += income.paidLeaveMinutes
@@ -483,7 +752,10 @@ object WorkLedgerMath {
             overtimeMinutes += income.overtimeMinutes
             regularPayCents += income.regularPayCents
             overtimePayCents += income.overtimePayCents
-            if (day.date.dayOfWeek in workdays) {
+            if (income.holidayPay) {
+                holidayOvertimeMinutes += income.overtimeMinutes
+                holidayOvertimePayCents += income.overtimePayCents
+            } else if (day.date.dayOfWeek in workdays) {
                 workdayOvertimeMinutes += income.overtimeMinutes
                 workdayOvertimePayCents += income.overtimePayCents
             } else {
@@ -497,10 +769,12 @@ object WorkLedgerMath {
             overtimeMinutes = overtimeMinutes,
             workdayOvertimeMinutes = workdayOvertimeMinutes,
             offdayOvertimeMinutes = offdayOvertimeMinutes,
+            holidayOvertimeMinutes = holidayOvertimeMinutes,
             regularPayCents = regularPayCents,
             overtimePayCents = overtimePayCents,
             workdayOvertimePayCents = workdayOvertimePayCents,
             offdayOvertimePayCents = offdayOvertimePayCents,
+            holidayOvertimePayCents = holidayOvertimePayCents,
             paidLeaveMinutes = paidLeaveMinutes,
             leavePayCents = leavePayCents,
         )
@@ -511,34 +785,54 @@ object WorkLedgerMath {
         settings: UserSettings,
         cycle: PayCycle,
         adjustments: List<IncomeAdjustment> = emptyList(),
+        holidayPayMultipliers: Map<LocalDate, Int> =
+            settings.holidayPayMultipliers(),
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
     ): IncomeSummary {
+        if (settings.incomeMode == IncomeMode.WEEKLY) {
+            return calculateWeeklyModeIncomeForRange(
+                days = days,
+                settings = settings,
+                period = cycle,
+                adjustments = adjustments,
+                holidayPayMultipliers = holidayPayMultipliers,
+                scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            )
+        }
         val periodDays = days.filter { cycle.contains(it.date) }
         val summary = summarize(
             days = periodDays,
             standardMinutes = settings.standardMinutes,
             workdays = settings.workdays,
         )
-        val cyclePlannedDays = plannedDays(
+        val cyclePlannedDays = plannedDaysWithOverrides(
             start = cycle.start,
             end = cycle.end,
             workdays = settings.workdays,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
         )
         var regularMinutes = 0
         var overtimeMinutes = 0
         var workdayOvertimeMinutes = 0
         var offdayOvertimeMinutes = 0
+        var holidayOvertimeMinutes = 0
         var regularPayCents = 0L
         var overtimePayCents = 0L
         var workdayOvertimePayCents = 0L
         var offdayOvertimePayCents = 0L
+        var holidayOvertimePayCents = 0L
         var paidLeaveMinutes = 0
         var leavePayCents = 0L
 
         periodDays.forEach { day ->
+            val scheduledWorkday = scheduledWorkdayOverrides[day.date]
+                ?: (day.date.dayOfWeek in settings.workdays)
             val income = calculateDayIncomeForSettings(
                 day = day,
                 settings = settings,
                 plannedDayCount = cyclePlannedDays,
+                holidayPayMultiplierBp = holidayPayMultipliers[day.date],
+                isScheduledWorkday = scheduledWorkday,
             )
             if (day.status == DayStatus.LEAVE) {
                 paidLeaveMinutes += income.paidLeaveMinutes
@@ -550,7 +844,13 @@ object WorkLedgerMath {
             overtimeMinutes += income.overtimeMinutes
             regularPayCents += income.regularPayCents
             overtimePayCents += income.overtimePayCents
-            if (day.date.dayOfWeek in settings.workdays) {
+            if (income.holidayPay) {
+                holidayOvertimeMinutes += income.overtimeMinutes
+                holidayOvertimePayCents += income.overtimePayCents
+            } else if (
+                scheduledWorkdayOverrides[day.date]
+                    ?: (day.date.dayOfWeek in settings.workdays)
+            ) {
                 workdayOvertimeMinutes += income.overtimeMinutes
                 workdayOvertimePayCents += income.overtimePayCents
             } else {
@@ -596,6 +896,28 @@ object WorkLedgerMath {
         } else {
             0L
         }
+        val customIncomeAmounts = settings.customIncomeRules.mapNotNull { rule ->
+            val amount = customIncomeRuleAmount(
+                rule = rule,
+                cycle = cycle,
+                workingDays = summary.workingDays,
+            )
+            amount.takeIf { it > 0 }?.let {
+                CustomIncomeAmount(
+                    ruleId = rule.id,
+                    name = rule.name,
+                    type = rule.type,
+                    cadence = rule.cadence,
+                    amountCents = it,
+                )
+            }
+        }
+        val customAllowance = customIncomeAmounts
+            .filterNot { it.type.isDeduction }
+            .sumOf(CustomIncomeAmount::amountCents)
+        val customDeduction = customIncomeAmounts
+            .filter { it.type.isDeduction }
+            .sumOf(CustomIncomeAmount::amountCents)
         val periodAdjustments = adjustments.filter { adjustment ->
             adjustment.cycleStart == cycle.start &&
                 adjustment.cycleEnd == cycle.end
@@ -610,15 +932,20 @@ object WorkLedgerMath {
             overtimeMinutes = overtimeMinutes,
             workdayOvertimeMinutes = workdayOvertimeMinutes,
             offdayOvertimeMinutes = offdayOvertimeMinutes,
+            holidayOvertimeMinutes = holidayOvertimeMinutes,
             regularPayCents = regularPayCents,
             overtimePayCents = overtimePayCents,
             workdayOvertimePayCents = workdayOvertimePayCents,
             offdayOvertimePayCents = offdayOvertimePayCents,
+            holidayOvertimePayCents = holidayOvertimePayCents,
             fixedAllowanceCents = fixedAllowance,
             attendanceBonusCents = attendanceBonus,
             mealAllowanceCents = mealAllowance,
             transportAllowanceCents = transportAllowance,
             deductionCents = deduction,
+            customAllowanceCents = customAllowance,
+            customDeductionCents = customDeduction,
+            customIncomeAmounts = customIncomeAmounts,
             paidLeaveMinutes = paidLeaveMinutes,
             leavePayCents = leavePayCents,
             oneTimeBonusCents = adjustmentTotal(IncomeAdjustmentType.BONUS),
@@ -633,15 +960,284 @@ object WorkLedgerMath {
     }
 
     /**
+     * Aggregates weekly payroll without inventing a full week when the selected
+     * range only contains part of it. Base pay is evaluated per recorded date;
+     * cycle-level allowances are prorated across the seven calendar days so a
+     * natural-month report and adjacent months add up without duplication.
+     */
+    private fun calculateWeeklyModeIncomeForRange(
+        days: Collection<WorkDay>,
+        settings: UserSettings,
+        period: PayCycle,
+        adjustments: List<IncomeAdjustment>,
+        holidayPayMultipliers: Map<LocalDate, Int>,
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean>,
+    ): IncomeSummary {
+        val periodDays = days.filter { period.contains(it.date) }
+        val weeklySchedule = WeeklyPayCycleSchedule(settings.weekStartsOn)
+        val weeks = weeklySchedule.cyclesOverlapping(period.start, period.end)
+        var regularMinutes = 0
+        var overtimeMinutes = 0
+        var workdayOvertimeMinutes = 0
+        var offdayOvertimeMinutes = 0
+        var holidayOvertimeMinutes = 0
+        var regularPayCents = 0L
+        var overtimePayCents = 0L
+        var workdayOvertimePayCents = 0L
+        var offdayOvertimePayCents = 0L
+        var holidayOvertimePayCents = 0L
+        var paidLeaveMinutes = 0
+        var leavePayCents = 0L
+        var fixedAllowanceCents = 0L
+        var attendanceBonusCents = 0L
+        var mealAllowanceCents = 0L
+        var transportAllowanceCents = 0L
+        var deductionCents = 0L
+        var oneTimeBonusCents = 0L
+        var oneTimeAllowanceCents = 0L
+        var backPayCents = 0L
+        var oneTimeDeductionCents = 0L
+        var oneTimeAdjustmentCount = 0
+        var anyAttendance = false
+        var anyLeave = false
+        val customAmounts = mutableListOf<CustomIncomeAmount>()
+
+        weeks.forEach weekLoop@ { week ->
+            val weekRecords = days.filter { week.contains(it.date) }
+            val segmentRecords = periodDays.filter { week.contains(it.date) }
+            if (segmentRecords.isEmpty()) return@weekLoop
+            val weekSummary = summarize(
+                days = weekRecords,
+                standardMinutes = settings.standardMinutes,
+                workdays = settings.workdays,
+            )
+            val segmentWorkingDays = segmentRecords.count {
+                it.status == DayStatus.WORKING
+            }
+            val weekHasAttendance = weekSummary.workingDays > 0
+            anyAttendance = anyAttendance || segmentWorkingDays > 0
+            anyLeave = anyLeave || weekSummary.leaveDays > 0
+            val plannedDays = plannedDaysWithOverrides(
+                start = week.start,
+                end = week.end,
+                workdays = settings.workdays,
+                scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            )
+
+            segmentRecords.forEach dayLoop@ { day ->
+                val scheduledWorkday = scheduledWorkdayOverrides[day.date]
+                    ?: (day.date.dayOfWeek in settings.workdays)
+                val dayIncome = calculateDayIncomeForSettings(
+                    day = day,
+                    settings = settings,
+                    plannedDayCount = plannedDays,
+                    holidayPayMultiplierBp = holidayPayMultipliers[day.date],
+                    isScheduledWorkday = scheduledWorkday,
+                )
+                if (day.status == DayStatus.LEAVE) {
+                    paidLeaveMinutes += dayIncome.paidLeaveMinutes
+                    leavePayCents += dayIncome.leavePayCents
+                    return@dayLoop
+                }
+                if (day.status != DayStatus.WORKING) return@dayLoop
+                regularMinutes += dayIncome.regularMinutes
+                overtimeMinutes += dayIncome.overtimeMinutes
+                regularPayCents += dayIncome.regularPayCents
+                overtimePayCents += dayIncome.overtimePayCents
+                when {
+                    dayIncome.holidayPay -> {
+                        holidayOvertimeMinutes += dayIncome.overtimeMinutes
+                        holidayOvertimePayCents += dayIncome.overtimePayCents
+                    }
+                    scheduledWorkday -> {
+                        workdayOvertimeMinutes += dayIncome.overtimeMinutes
+                        workdayOvertimePayCents += dayIncome.overtimePayCents
+                    }
+                    else -> {
+                        offdayOvertimeMinutes += dayIncome.overtimeMinutes
+                        offdayOvertimePayCents += dayIncome.overtimePayCents
+                    }
+                }
+            }
+
+            val segmentStart = maxOf(week.start, period.start)
+            val segmentEnd = minOf(week.end, period.end)
+            val cycleShareDays = ChronoUnit.DAYS.between(
+                segmentStart,
+                segmentEnd,
+            ).toInt() + 1
+            if (weekHasAttendance) {
+                fixedAllowanceCents += prorateCycleAmount(
+                    amountCents = settings.fixedAllowanceCents.toLong()
+                        .coerceAtLeast(0),
+                    includedDays = cycleShareDays,
+                )
+                deductionCents += prorateCycleAmount(
+                    amountCents = settings.deductionCents.toLong()
+                        .coerceAtLeast(0),
+                    includedDays = cycleShareDays,
+                )
+                if (
+                    settings.attendanceBonusCents > 0 &&
+                    weekSummary.leaveDays == 0
+                ) {
+                    attendanceBonusCents += prorateCycleAmount(
+                        amountCents = settings.attendanceBonusCents.toLong(),
+                        includedDays = cycleShareDays,
+                    )
+                }
+            }
+            mealAllowanceCents += settings.mealAllowanceCents.toLong()
+                .coerceAtLeast(0) * segmentWorkingDays
+            transportAllowanceCents += settings.transportAllowanceCents.toLong()
+                .coerceAtLeast(0) * segmentWorkingDays
+
+            settings.customIncomeRules.forEach ruleLoop@ { rule ->
+                if (!rule.enabled || rule.amountCents <= 0) return@ruleLoop
+                val amount = when (rule.cadence) {
+                    CustomIncomeCadence.WORKDAY -> rule.amountCents.toLong() *
+                        segmentWorkingDays
+                    CustomIncomeCadence.PAY_CYCLE -> if (weekHasAttendance) {
+                        prorateCycleAmount(
+                            amountCents = rule.amountCents.toLong(),
+                            includedDays = cycleShareDays,
+                        )
+                    } else {
+                        0L
+                    }
+                    CustomIncomeCadence.ONE_TIME -> {
+                        if (
+                            rule.targetCycleStart == week.start &&
+                            period.contains(week.start)
+                        ) {
+                            rule.amountCents.toLong()
+                        } else {
+                            0L
+                        }
+                    }
+                }
+                if (amount > 0) {
+                    customAmounts += CustomIncomeAmount(
+                        ruleId = rule.id,
+                        name = rule.name,
+                        type = rule.type,
+                        cadence = rule.cadence,
+                        amountCents = amount,
+                    )
+                }
+            }
+
+            val weekAdjustments = adjustments.filter { adjustment ->
+                adjustment.cycleStart == week.start &&
+                    adjustment.cycleEnd == week.end &&
+                    period.contains(week.start)
+            }
+            fun adjustmentTotal(type: IncomeAdjustmentType): Long =
+                weekAdjustments
+                    .filter { it.type == type }
+                    .sumOf { it.amountCents.coerceAtLeast(0L) }
+            oneTimeBonusCents += adjustmentTotal(IncomeAdjustmentType.BONUS)
+            oneTimeAllowanceCents += adjustmentTotal(
+                IncomeAdjustmentType.ALLOWANCE,
+            )
+            backPayCents += adjustmentTotal(IncomeAdjustmentType.BACK_PAY)
+            oneTimeDeductionCents += adjustmentTotal(
+                IncomeAdjustmentType.DEDUCTION,
+            )
+            oneTimeAdjustmentCount += weekAdjustments.size
+        }
+
+        val mergedCustomAmounts = customAmounts
+            .groupBy { Triple(it.ruleId, it.type, it.cadence) }
+            .values
+            .map { linkedAmounts ->
+                linkedAmounts.first().copy(
+                    amountCents = linkedAmounts.sumOf(CustomIncomeAmount::amountCents),
+                )
+            }
+        val customAllowanceCents = mergedCustomAmounts
+            .filterNot { it.type.isDeduction }
+            .sumOf(CustomIncomeAmount::amountCents)
+        val customDeductionCents = mergedCustomAmounts
+            .filter { it.type.isDeduction }
+            .sumOf(CustomIncomeAmount::amountCents)
+        val attendanceBonusStatus = when {
+            settings.attendanceBonusCents <= 0 ->
+                AttendanceBonusStatus.NOT_CONFIGURED
+            attendanceBonusCents > 0 -> AttendanceBonusStatus.HIT
+            !anyAttendance -> AttendanceBonusStatus.NO_ATTENDANCE
+            anyLeave -> AttendanceBonusStatus.LEAVE_PRESENT
+            else -> AttendanceBonusStatus.HIT
+        }
+        return IncomeSummary(
+            regularMinutes = regularMinutes,
+            overtimeMinutes = overtimeMinutes,
+            workdayOvertimeMinutes = workdayOvertimeMinutes,
+            offdayOvertimeMinutes = offdayOvertimeMinutes,
+            holidayOvertimeMinutes = holidayOvertimeMinutes,
+            regularPayCents = regularPayCents,
+            overtimePayCents = overtimePayCents,
+            workdayOvertimePayCents = workdayOvertimePayCents,
+            offdayOvertimePayCents = offdayOvertimePayCents,
+            holidayOvertimePayCents = holidayOvertimePayCents,
+            fixedAllowanceCents = fixedAllowanceCents,
+            attendanceBonusCents = attendanceBonusCents,
+            mealAllowanceCents = mealAllowanceCents,
+            transportAllowanceCents = transportAllowanceCents,
+            deductionCents = deductionCents,
+            customAllowanceCents = customAllowanceCents,
+            customDeductionCents = customDeductionCents,
+            customIncomeAmounts = mergedCustomAmounts,
+            paidLeaveMinutes = paidLeaveMinutes,
+            leavePayCents = leavePayCents,
+            oneTimeBonusCents = oneTimeBonusCents,
+            oneTimeAllowanceCents = oneTimeAllowanceCents,
+            backPayCents = backPayCents,
+            oneTimeDeductionCents = oneTimeDeductionCents,
+            oneTimeAdjustmentCount = oneTimeAdjustmentCount,
+            attendanceBonusStatus = attendanceBonusStatus,
+        )
+    }
+
+    private fun prorateCycleAmount(
+        amountCents: Long,
+        includedDays: Int,
+    ): Long {
+        if (amountCents <= 0 || includedDays <= 0) return 0L
+        return BigDecimal.valueOf(amountCents)
+            .multiply(BigDecimal.valueOf(includedDays.toLong()))
+            .divide(BigDecimal(7), 0, RoundingMode.HALF_UP)
+            .toLong()
+    }
+
+    fun customIncomeRuleAmount(
+        rule: CustomIncomeRule,
+        cycle: PayCycle,
+        workingDays: Int,
+    ): Long {
+        if (!rule.enabled || rule.amountCents <= 0) return 0
+        val amount = rule.amountCents.toLong()
+        return when (rule.cadence) {
+            CustomIncomeCadence.PAY_CYCLE ->
+                if (workingDays > 0) amount else 0
+            CustomIncomeCadence.WORKDAY ->
+                if (workingDays > 0) amount * workingDays else 0
+            CustomIncomeCadence.ONE_TIME ->
+                if (rule.targetCycleStart == cycle.start) amount else 0
+        }
+    }
+
+    /**
      * 计薪请假只按计划工作日、请假比例和当日标准工时计入；非计划工作日请假不计薪。
      */
     fun paidLeaveMinutes(
         day: WorkDay,
         standardMinutes: Int,
         workdays: Set<DayOfWeek>,
+        isScheduledWorkday: Boolean = day.date.dayOfWeek in workdays,
     ): Int {
         if (day.status != DayStatus.LEAVE || !day.leavePaid) return 0
-        if (day.date.dayOfWeek !in workdays) return 0
+        if (!isScheduledWorkday) return 0
         val safeStandardMinutes = standardMinutes.coerceIn(0, MAX_DAY_MINUTES)
         if (safeStandardMinutes <= 0) return 0
         val scaled = safeStandardMinutes.toLong() *
@@ -673,6 +1269,7 @@ object WorkLedgerMath {
         workdayOvertimeMultiplierBp: Int = 150,
         offdayOvertimeMultiplierBp: Int = 200,
         adjustments: List<IncomeAdjustment> = emptyList(),
+        holidayPayMultipliers: Map<LocalDate, Int> = emptyMap(),
     ): MonthInsight {
         return buildPeriodInsight(
             month = month,
@@ -686,7 +1283,9 @@ object WorkLedgerMath {
                 workdayOvertimeMultiplierBp = workdayOvertimeMultiplierBp,
                 offdayOvertimeMultiplierBp = offdayOvertimeMultiplierBp,
             ),
+            goalRange = GoalRange.naturalMonth(month),
             adjustments = adjustments,
+            holidayPayMultipliers = holidayPayMultipliers,
         )
     }
 
@@ -695,6 +1294,9 @@ object WorkLedgerMath {
         days: Collection<WorkDay>,
         settings: UserSettings,
         adjustments: List<IncomeAdjustment> = emptyList(),
+        holidayPayMultipliers: Map<LocalDate, Int> =
+            settings.holidayPayMultipliers(),
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
     ): MonthInsight {
         val cycle = settings.payCycleFor(month)
         return buildPeriodInsight(
@@ -704,7 +1306,10 @@ object WorkLedgerMath {
             days = days,
             settings = settings,
             cycle = cycle,
+            goalRange = GoalRange.payCycle(cycle),
             adjustments = adjustments,
+            holidayPayMultipliers = holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
         )
     }
 
@@ -713,6 +1318,9 @@ object WorkLedgerMath {
         days: Collection<WorkDay>,
         settings: UserSettings,
         adjustments: List<IncomeAdjustment> = emptyList(),
+        holidayPayMultipliers: Map<LocalDate, Int> =
+            settings.holidayPayMultipliers(),
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
     ): MonthInsight {
         return buildPeriodInsight(
             month = month,
@@ -720,7 +1328,38 @@ object WorkLedgerMath {
             end = month.atEndOfMonth(),
             days = days,
             settings = settings,
+            goalRange = GoalRange.naturalMonth(month),
             adjustments = adjustments,
+            holidayPayMultipliers = holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+        )
+    }
+
+    fun buildGoalInsight(
+        month: YearMonth,
+        days: Collection<WorkDay>,
+        settings: UserSettings,
+        adjustments: List<IncomeAdjustment> = emptyList(),
+        holidayPayMultipliers: Map<LocalDate, Int> =
+            settings.holidayPayMultipliers(),
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+    ): MonthInsight = when (settings.goalPeriodMode) {
+        GoalPeriodMode.NATURAL_MONTH -> buildMonthlyInsight(
+            month = month,
+            days = days,
+            settings = settings,
+            adjustments = adjustments,
+            holidayPayMultipliers = holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+        )
+
+        GoalPeriodMode.PAY_CYCLE -> buildInsight(
+            month = month,
+            days = days,
+            settings = settings,
+            adjustments = adjustments,
+            holidayPayMultipliers = holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
         )
     }
 
@@ -731,7 +1370,11 @@ object WorkLedgerMath {
         days: Collection<WorkDay>,
         settings: UserSettings,
         cycle: PayCycle? = null,
+        goalRange: GoalRange,
         adjustments: List<IncomeAdjustment> = emptyList(),
+        holidayPayMultipliers: Map<LocalDate, Int> =
+            settings.holidayPayMultipliers(),
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
     ): MonthInsight {
         val periodDays = days.filter { !it.date.isBefore(start) && !it.date.isAfter(end) }
         val workingDays = periodDays.filter { it.status == DayStatus.WORKING }
@@ -739,18 +1382,25 @@ object WorkLedgerMath {
             start = start,
             end = end,
             workdays = settings.workdays,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
         )
         val scheduledMinutes = workingDays
-            .filter { it.date.dayOfWeek in settings.workdays }
+            .filter { day ->
+                scheduledWorkdayOverrides[day.date]
+                    ?: (day.date.dayOfWeek in settings.workdays)
+            }
             .sumOf(WorkDay::totalMinutes)
         val unscheduledMinutes = workingDays
-            .filter { it.date.dayOfWeek !in settings.workdays }
+            .filter { day ->
+                !(scheduledWorkdayOverrides[day.date]
+                    ?: (day.date.dayOfWeek in settings.workdays))
+            }
             .sumOf(WorkDay::totalMinutes)
         val longestDay = workingDays.maxWithOrNull(
             compareBy<WorkDay> { it.totalMinutes }.thenBy { it.date },
         )
         val effectiveCycle = cycle
-            ?: PayCycle(startMonth = month, start = start, end = end)
+            ?: PayCycle.explicitRange(startMonth = month, start = start, end = end)
 
         return MonthInsight(
             month = month,
@@ -764,6 +1414,8 @@ object WorkLedgerMath {
                 settings = settings,
                 cycle = effectiveCycle,
                 adjustments = adjustments,
+                holidayPayMultipliers = holidayPayMultipliers,
+                scheduledWorkdayOverrides = scheduledWorkdayOverrides,
             ),
             longestDay = longestDay,
             scheduledMinutes = scheduledMinutes,
@@ -773,6 +1425,7 @@ object WorkLedgerMath {
             cycle = effectiveCycle,
             targetIncomeCents = settings.monthlyIncomeTargetCents.toLong(),
             targetMinutes = settings.monthlyTargetMinutes,
+            goalRange = goalRange,
         )
     }
 

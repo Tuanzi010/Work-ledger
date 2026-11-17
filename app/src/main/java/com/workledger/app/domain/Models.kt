@@ -44,6 +44,17 @@ enum class DayEditorPresentation(val label: String) {
 enum class IncomeMode(val label: String) {
     HOURLY("时薪"),
     MONTHLY("月薪"),
+    WEEKLY("周薪"),
+}
+
+enum class GoalPeriodMode(val label: String) {
+    NATURAL_MONTH("自然月"),
+    PAY_CYCLE("工资周期");
+
+    companion object {
+        fun fromStored(value: String?): GoalPeriodMode =
+            values().firstOrNull { it.name == value } ?: NATURAL_MONTH
+    }
 }
 
 enum class IncomeAdjustmentType(
@@ -67,6 +78,32 @@ data class IncomeAdjustment(
     val note: String = "",
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
+)
+
+enum class CustomIncomeCadence(val label: String) {
+    PAY_CYCLE("每个工资周期"),
+    WORKDAY("每个出勤日"),
+    ONE_TIME("仅一次"),
+}
+
+/** 收入设置中的周期型或一次性自定义津贴、扣款。 */
+data class CustomIncomeRule(
+    val id: String,
+    val name: String,
+    val type: IncomeAdjustmentType,
+    val amountCents: Int,
+    val cadence: CustomIncomeCadence,
+    val targetCycleStart: LocalDate? = null,
+    val enabled: Boolean = true,
+)
+
+/** 当前工资周期实际计入的一条自定义津贴或扣款。 */
+data class CustomIncomeAmount(
+    val ruleId: String,
+    val name: String,
+    val type: IncomeAdjustmentType,
+    val cadence: CustomIncomeCadence,
+    val amountCents: Long,
 )
 
 /**
@@ -99,8 +136,13 @@ data class PayCycle(
     val end: LocalDate,
 ) {
     val label: String
-        get() = "${start.monthValue}月${start.dayOfMonth}日 – " +
-            "${end.monthValue}月${end.dayOfMonth}日"
+        get() = if (start.year == end.year) {
+            "${start.monthValue}月${start.dayOfMonth}日 – " +
+                "${end.monthValue}月${end.dayOfMonth}日"
+        } else {
+            "${start.year}年${start.monthValue}月${start.dayOfMonth}日 – " +
+                "${end.year}年${end.monthValue}月${end.dayOfMonth}日"
+        }
 
     fun contains(date: LocalDate): Boolean =
         !date.isBefore(start) && !date.isAfter(end)
@@ -113,40 +155,70 @@ data class PayCycle(
             month: YearMonth,
             startDay: Int,
             endDay: Int,
-        ): PayCycle {
-            val safeStartDay = startDay.coerceIn(MIN_DAY, MAX_DAY)
-            val safeEndDay = endDay.coerceIn(MIN_DAY, MAX_DAY)
-            val start = month.atDay(safeStartDay.coerceAtMost(month.lengthOfMonth()))
-            val crossesMonth = safeEndDay < safeStartDay
-            val endMonth = if (crossesMonth) month.plusMonths(1) else month
-            val configuredEnd = endMonth.atDay(
-                safeEndDay.coerceAtMost(endMonth.lengthOfMonth()),
-            )
-            val nextStartCandidate = month.plusMonths(1)
-            val nextStart = nextStartCandidate.atDay(
-                safeStartDay.coerceAtMost(nextStartCandidate.lengthOfMonth()),
-            )
-            // A day such as the 31st collapses to month-end in short months.
-            // End the previous cycle one day earlier to avoid counting it twice.
-            val end = if (crossesMonth && !nextStart.isAfter(configuredEnd)) {
-                nextStart.minusDays(1)
-            } else {
-                configuredEnd
-            }
-            return PayCycle(startMonth = month, start = start, end = end)
-        }
+        ): PayCycle = MonthlyPayCycleSchedule(startDay, endDay)
+            .cycleForMonth(month)
 
         fun containing(
             date: LocalDate,
             startDay: Int,
             endDay: Int,
-        ): PayCycle {
-            val month = YearMonth.from(date)
-            val candidates = listOf(month, month.minusMonths(1), month.plusMonths(1))
-                .map { candidate -> forMonth(candidate, startDay, endDay) }
-            return candidates.firstOrNull { it.contains(date) }
-                ?: forMonth(month, startDay, endDay)
+        ): PayCycle = MonthlyPayCycleSchedule(startDay, endDay)
+            .cycleContaining(date)
+
+        fun explicitRange(
+            startMonth: YearMonth,
+            start: LocalDate,
+            end: LocalDate,
+        ): PayCycle = PayCycle(
+            startMonth = startMonth,
+            start = start,
+            end = end,
+        )
+    }
+}
+
+/** Explicit date range used by income and work-hour target progress. */
+data class GoalRange(
+    val startDate: LocalDate,
+    val endDate: LocalDate,
+    val mode: GoalPeriodMode,
+) {
+    val title: String
+        get() = when (mode) {
+            GoalPeriodMode.NATURAL_MONTH -> "本月目标"
+            GoalPeriodMode.PAY_CYCLE -> "本工资周期目标"
         }
+
+    val performanceTitle: String
+        get() = when (mode) {
+            GoalPeriodMode.NATURAL_MONTH -> "本月表现"
+            GoalPeriodMode.PAY_CYCLE -> "本工资周期表现"
+        }
+
+    val periodLabel: String
+        get() = if (startDate.year == endDate.year) {
+            "${startDate.monthValue}月${startDate.dayOfMonth}日–" +
+                "${endDate.monthValue}月${endDate.dayOfMonth}日"
+        } else {
+            "${startDate.year}年${startDate.monthValue}月${startDate.dayOfMonth}日–" +
+                "${endDate.year}年${endDate.monthValue}月${endDate.dayOfMonth}日"
+        }
+
+    fun contains(date: LocalDate): Boolean =
+        !date.isBefore(startDate) && !date.isAfter(endDate)
+
+    companion object {
+        fun naturalMonth(month: YearMonth): GoalRange = GoalRange(
+            startDate = month.atDay(1),
+            endDate = month.atEndOfMonth(),
+            mode = GoalPeriodMode.NATURAL_MONTH,
+        )
+
+        fun payCycle(cycle: PayCycle): GoalRange = GoalRange(
+            startDate = cycle.start,
+            endDate = cycle.end,
+            mode = GoalPeriodMode.PAY_CYCLE,
+        )
     }
 }
 
@@ -223,6 +295,7 @@ data class MonthInsight(
     val cycle: PayCycle? = null,
     val targetIncomeCents: Long = 0,
     val targetMinutes: Int = 0,
+    val goalRange: GoalRange = GoalRange.naturalMonth(month),
 )
 
 data class IncomeSummary(
@@ -230,15 +303,20 @@ data class IncomeSummary(
     val overtimeMinutes: Int = 0,
     val workdayOvertimeMinutes: Int = 0,
     val offdayOvertimeMinutes: Int = 0,
+    val holidayOvertimeMinutes: Int = 0,
     val regularPayCents: Long = 0,
     val overtimePayCents: Long = 0,
     val workdayOvertimePayCents: Long = 0,
     val offdayOvertimePayCents: Long = 0,
+    val holidayOvertimePayCents: Long = 0,
     val fixedAllowanceCents: Long = 0,
     val attendanceBonusCents: Long = 0,
     val mealAllowanceCents: Long = 0,
     val transportAllowanceCents: Long = 0,
     val deductionCents: Long = 0,
+    val customAllowanceCents: Long = 0,
+    val customDeductionCents: Long = 0,
+    val customIncomeAmounts: List<CustomIncomeAmount> = emptyList(),
     val paidLeaveMinutes: Int = 0,
     val leavePayCents: Long = 0,
     val oneTimeBonusCents: Long = 0,
@@ -252,7 +330,7 @@ data class IncomeSummary(
     val totalPayCents: Long = regularPayCents + overtimePayCents + leavePayCents
     val allowancePayCents: Long =
         fixedAllowanceCents + attendanceBonusCents +
-            mealAllowanceCents + transportAllowanceCents
+            mealAllowanceCents + transportAllowanceCents + customAllowanceCents
     val oneTimeIncomeCents: Long =
         oneTimeBonusCents + oneTimeAllowanceCents + backPayCents
     val expectedPayCents: Long =
@@ -261,6 +339,7 @@ data class IncomeSummary(
                 allowancePayCents +
                 oneTimeIncomeCents -
                 deductionCents -
+                customDeductionCents -
                 oneTimeDeductionCents
             ).coerceAtLeast(0)
 }
@@ -271,8 +350,10 @@ data class DayIncome(
     val overtimeMultiplierBp: Int,
     val regularPayCents: Long,
     val overtimePayCents: Long,
+    val overtimeHourlyRateCents: Int? = null,
     val paidLeaveMinutes: Int = 0,
     val leavePayCents: Long = 0,
+    val holidayPay: Boolean = false,
 ) {
     val totalPayCents: Long = regularPayCents + overtimePayCents + leavePayCents
 }
@@ -293,6 +374,51 @@ data class PreviousWorkDay(
     val workDay: WorkDay?,
 )
 
+/**
+ * User-selected holiday pay dates. Holiday dates are deliberately explicit:
+ * the official catalog describes holiday ranges, not which day is statutory.
+ */
+data class HolidayPaySettings(
+    val enabled: Boolean = false,
+    val multiplierBp: Int = DEFAULT_MULTIPLIER_BP,
+    val dates: Set<LocalDate> = emptySet(),
+) {
+    fun effectiveMultiplier(
+        date: LocalDate,
+        override: CalendarOverride? = null,
+    ): Int? {
+        if (!enabled || date !in dates) return null
+        // A custom "make-up work" mark explicitly turns the day back into a
+        // normal workday and wins over the holiday pay selection.
+        if (override?.type?.forcesWorkday == true) return null
+        return multiplierBp.coerceIn(MIN_MULTIPLIER_BP, MAX_MULTIPLIER_BP)
+    }
+
+    companion object {
+        const val DEFAULT_MULTIPLIER_BP = 300
+        const val MIN_MULTIPLIER_BP = 100
+        const val MAX_MULTIPLIER_BP = 1000
+        const val MAX_DATES = 750
+    }
+}
+
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK;
+
+    fun isDark(systemIsDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemIsDark
+        LIGHT -> false
+        DARK -> true
+    }
+
+    companion object {
+        fun fromStored(value: String?): ThemeMode =
+            values().firstOrNull { it.name == value } ?: SYSTEM
+    }
+}
+
 data class UserSettings(
     val onboardingComplete: Boolean = false,
     val standardMinutes: Int = 8 * 60,
@@ -307,21 +433,30 @@ data class UserSettings(
     val incomeMode: IncomeMode = IncomeMode.HOURLY,
     val hourlyRateCents: Int = 0,
     val monthlySalaryCents: Int = 0,
+    val weeklySalaryCents: Int = 0,
+    val weekStartsOn: DayOfWeek = DayOfWeek.MONDAY,
     val workdayOvertimeMultiplierBp: Int = 150,
     val offdayOvertimeMultiplierBp: Int = 200,
+    val workdayOvertimeHourlyRateCents: Int = 0,
+    val offdayOvertimeHourlyRateCents: Int = 0,
+    val holidayPay: HolidayPaySettings = HolidayPaySettings(),
     val fixedAllowanceCents: Int = 0,
     val attendanceBonusCents: Int = 0,
     val mealAllowanceCents: Int = 0,
     val transportAllowanceCents: Int = 0,
     val deductionCents: Int = 0,
+    val customIncomeRules: List<CustomIncomeRule> = emptyList(),
     val monthlyIncomeTargetCents: Int = 0,
     val monthlyTargetMinutes: Int = 0,
+    val goalPeriodMode: GoalPeriodMode = GoalPeriodMode.NATURAL_MONTH,
     val payCycleStartDay: Int = 1,
     val payCycleEndDay: Int = 31,
     val defaultTimeEntryMode: TimeEntryMode = TimeEntryMode.DURATION,
     val timeRoundingMinutes: Int = 5,
     val dayEditorPresentation: DayEditorPresentation = DayEditorPresentation.HALF,
     val reduceMotion: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColorEnabled: Boolean = false,
     val liquidGlassEnabled: Boolean = false,
     val topBarBackgroundOpacityPercent: Int =
         SurfaceOpacity.DEFAULT_TOP_PERCENT,
@@ -332,6 +467,8 @@ data class UserSettings(
     val liquidGlassIntensityPercent: Int =
         LiquidGlassIntensity.DEFAULT_PERCENT,
     val miuixExperimentalEnabled: Boolean = false,
+    val recordTemplatesEnabled: Boolean = false,
+    val shiftTemplateApplyEnabled: Boolean = false,
     val endOfDayReminderEnabled: Boolean = false,
     val endOfDayReminderMinuteOfDay: Int = 18 * 60,
     val reminderWorkdaysOnly: Boolean = true,
@@ -341,18 +478,62 @@ data class UserSettings(
     val backupReminderAnchorEpochDay: Long? = null,
     val rotationSequence: List<String> = emptyList(),
     val rotationAnchorDate: LocalDate? = null,
+    val payrollSettlements: List<PayrollSettlement> = emptyList(),
+    val recordTemplates: List<RecordTemplate> = emptyList(),
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupDirectoryUri: String = "",
+    val autoBackupIntervalDays: Int = 7,
+    val autoBackupRetentionCount: Int = 7,
+    val autoBackupLastSuccessEpochMillis: Long? = null,
+    val autoBackupLastError: String = "",
 ) {
     val hasIncomeConfigured: Boolean
         get() = when (incomeMode) {
             IncomeMode.HOURLY -> hourlyRateCents > 0
             IncomeMode.MONTHLY -> monthlySalaryCents > 0
+            IncomeMode.WEEKLY -> weeklySalaryCents > 0
         }
 
+    /** Returns the one payroll schedule used by all calculations. */
+    fun payCycleSchedule(): PayCycleSchedule = when (incomeMode) {
+        IncomeMode.WEEKLY -> WeeklyPayCycleSchedule(weekStartsOn)
+        IncomeMode.HOURLY,
+        IncomeMode.MONTHLY,
+        -> MonthlyPayCycleSchedule(
+            startDay = payCycleStartDay,
+            endDay = payCycleEndDay,
+        )
+    }
+
+    fun weeklyPayConfig(): WeeklyPayConfig = WeeklyPayConfig(
+        weeklySalaryCents = weeklySalaryCents,
+        weekStartsOn = weekStartsOn,
+    )
+
     fun payCycleFor(month: YearMonth): PayCycle =
-        PayCycle.forMonth(month, payCycleStartDay, payCycleEndDay)
+        payCycleSchedule().cycleForMonth(month)
 
     fun payCycleContaining(date: LocalDate): PayCycle =
-        PayCycle.containing(date, payCycleStartDay, payCycleEndDay)
+        payCycleSchedule().cycleContaining(date)
+
+    fun goalRangeFor(month: YearMonth): GoalRange = when (goalPeriodMode) {
+        GoalPeriodMode.NATURAL_MONTH -> GoalRange.naturalMonth(month)
+        GoalPeriodMode.PAY_CYCLE -> GoalRange.payCycle(payCycleFor(month))
+    }
+
+    fun goalRangeContaining(date: LocalDate): GoalRange = when (goalPeriodMode) {
+        GoalPeriodMode.NATURAL_MONTH -> GoalRange.naturalMonth(YearMonth.from(date))
+        GoalPeriodMode.PAY_CYCLE -> GoalRange.payCycle(payCycleContaining(date))
+    }
+
+    /** Resolve explicit holiday pay dates after applying custom calendar marks. */
+    fun holidayPayMultipliers(
+        overrides: Map<LocalDate, CalendarOverride> = emptyMap(),
+    ): Map<LocalDate, Int> = holidayPay.dates.mapNotNull { date ->
+        holidayPay.effectiveMultiplier(date, overrides[date])?.let { multiplier ->
+            date to multiplier
+        }
+    }.toMap()
 }
 
 /** Controls the real base surface alpha of the top and bottom bars. */

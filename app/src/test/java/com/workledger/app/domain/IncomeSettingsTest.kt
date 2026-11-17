@@ -18,6 +18,34 @@ class IncomeSettingsTest {
     )
 
     @Test
+    fun weeklyModeUsesItsOwnIncomeFlagAndSevenDaySchedule() {
+        val settings = UserSettings(
+            incomeMode = IncomeMode.WEEKLY,
+            hourlyRateCents = 9_999,
+            monthlySalaryCents = 999_999,
+            weeklySalaryCents = 200_000,
+            weekStartsOn = DayOfWeek.SUNDAY,
+            goalPeriodMode = GoalPeriodMode.PAY_CYCLE,
+        )
+
+        assertTrue(settings.hasIncomeConfigured)
+        assertEquals(
+            WeeklyPayCycleSchedule(DayOfWeek.SUNDAY),
+            settings.payCycleSchedule(),
+        )
+        val cycle = settings.payCycleContaining(LocalDate.of(2026, 12, 31))
+        assertEquals(LocalDate.of(2026, 12, 27), cycle.start)
+        assertEquals(LocalDate.of(2027, 1, 2), cycle.end)
+        val goal = settings.goalRangeContaining(LocalDate.of(2026, 12, 31))
+        assertEquals(cycle.start, goal.startDate)
+        assertEquals(cycle.end, goal.endDate)
+        assertEquals(GoalPeriodMode.PAY_CYCLE, goal.mode)
+
+        val missingWeeklySalary = settings.copy(weeklySalaryCents = 0)
+        assertFalse(missingWeeklySalary.hasIncomeConfigured)
+    }
+
+    @Test
     fun payCycle_handlesCrossMonthShortMonthAndContainingDate() {
         val october = PayCycle.forMonth(YearMonth.of(2026, 10), 26, 25)
         assertEquals(LocalDate.of(2026, 10, 26), october.start)
@@ -371,6 +399,107 @@ class IncomeSettingsTest {
         assertEquals(5_000L, income.oneTimeDeductionCents)
         assertEquals(4, income.oneTimeAdjustmentCount)
         assertEquals(99_000L, income.expectedPayCents)
+    }
+
+    @Test
+    fun customIncomeRules_supportCycleWorkdayAndOneTimeCadences() {
+        val cycle = PayCycle.forMonth(YearMonth.of(2026, 10), 1, 31)
+        val settings = UserSettings(
+            hourlyRateCents = 3000,
+            standardMinutes = 480,
+            workdays = weekdays,
+            customIncomeRules = listOf(
+                CustomIncomeRule(
+                    id = "cycle-allowance",
+                    name = "周期补贴",
+                    type = IncomeAdjustmentType.ALLOWANCE,
+                    amountCents = 5_000,
+                    cadence = CustomIncomeCadence.PAY_CYCLE,
+                ),
+                CustomIncomeRule(
+                    id = "daily-allowance",
+                    name = "每日补贴",
+                    type = IncomeAdjustmentType.ALLOWANCE,
+                    amountCents = 1_000,
+                    cadence = CustomIncomeCadence.WORKDAY,
+                ),
+                CustomIncomeRule(
+                    id = "one-time-allowance",
+                    name = "本月一次性",
+                    type = IncomeAdjustmentType.ALLOWANCE,
+                    amountCents = 1_000,
+                    cadence = CustomIncomeCadence.ONE_TIME,
+                    targetCycleStart = cycle.start,
+                ),
+                CustomIncomeRule(
+                    id = "other-cycle",
+                    name = "其他周期",
+                    type = IncomeAdjustmentType.ALLOWANCE,
+                    amountCents = 99_000,
+                    cadence = CustomIncomeCadence.ONE_TIME,
+                    targetCycleStart = cycle.start.minusMonths(1),
+                ),
+                CustomIncomeRule(
+                    id = "cycle-deduction",
+                    name = "周期扣款",
+                    type = IncomeAdjustmentType.DEDUCTION,
+                    amountCents = 2_000,
+                    cadence = CustomIncomeCadence.PAY_CYCLE,
+                ),
+            ),
+        )
+        val days = listOf(
+            workDay(LocalDate.of(2026, 10, 27), totalMinutes = 480),
+            workDay(LocalDate.of(2026, 10, 28), totalMinutes = 480),
+        )
+
+        val income = WorkLedgerMath.calculateIncomeForSettings(days, settings, cycle)
+
+        assertEquals(8_000L, income.customAllowanceCents)
+        assertEquals(2_000L, income.customDeductionCents)
+        assertEquals(
+            listOf("周期补贴", "每日补贴", "本月一次性", "周期扣款"),
+            income.customIncomeAmounts.map(CustomIncomeAmount::name),
+        )
+        assertEquals(
+            listOf(5_000L, 2_000L, 1_000L, 2_000L),
+            income.customIncomeAmounts.map(CustomIncomeAmount::amountCents),
+        )
+        assertEquals(
+            8_000L,
+            income.allowancePayCents -
+                income.fixedAllowanceCents -
+                income.attendanceBonusCents -
+                income.mealAllowanceCents -
+                income.transportAllowanceCents,
+        )
+        assertEquals(54_000L, income.expectedPayCents)
+    }
+
+    @Test
+    fun fixedOvertimeHourlyRate_overridesMultiplierForAutomaticOvertime() {
+        val cycle = PayCycle.forMonth(YearMonth.of(2026, 10), 1, 31)
+        val settings = UserSettings(
+            hourlyRateCents = 3000,
+            standardMinutes = 480,
+            workdays = weekdays,
+            workdayOvertimeMultiplierBp = 300,
+            workdayOvertimeHourlyRateCents = 2500,
+        )
+        val day = workDay(LocalDate.of(2026, 10, 29), totalMinutes = 600)
+
+        val income = WorkLedgerMath.calculateIncomeForSettings(
+            days = listOf(day),
+            settings = settings,
+            cycle = cycle,
+        )
+        val dayIncome = WorkLedgerMath.calculateDayIncomeForSettings(day, settings)
+
+        assertEquals(120, income.overtimeMinutes)
+        assertEquals(24_000L, income.regularPayCents)
+        assertEquals(5_000L, income.overtimePayCents)
+        assertEquals(29_000L, income.expectedPayCents)
+        assertEquals(2500, dayIncome.overtimeHourlyRateCents)
     }
 
     @Test

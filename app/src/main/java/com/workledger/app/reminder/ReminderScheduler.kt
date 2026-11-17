@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import com.workledger.app.domain.ReminderKind
+import com.workledger.app.domain.ReminderActionPlanner
 import com.workledger.app.domain.ReminderPlanner
 import com.workledger.app.domain.UserSettings
 import java.time.ZonedDateTime
@@ -42,6 +43,35 @@ class ReminderScheduler(private val context: Context) {
         val manager = alarmManager ?: return
         ReminderKind.entries.forEach { kind ->
             manager.cancel(pendingIntent(kind))
+            manager.cancel(snoozePendingIntent(kind))
+        }
+    }
+
+    /**
+     * “稍后提醒”只延后当前这一条通知，不改变日常提醒计划。
+     */
+    fun scheduleSnooze(
+        kind: ReminderKind,
+        now: ZonedDateTime = ZonedDateTime.now(),
+    ) {
+        val manager = alarmManager ?: return
+        val triggerAt = now
+            .plusMinutes(ReminderActionPlanner.SNOOZE_MINUTES.toLong())
+            .toInstant()
+            .toEpochMilli()
+        runCatching {
+            manager.setWindow(
+                AlarmManager.RTC_WAKEUP,
+                triggerAt,
+                WINDOW_MILLIS,
+                snoozePendingIntent(kind),
+            )
+        }.onFailure {
+            manager.set(
+                AlarmManager.RTC_WAKEUP,
+                triggerAt,
+                snoozePendingIntent(kind),
+            )
         }
     }
 
@@ -57,10 +87,24 @@ class ReminderScheduler(private val context: Context) {
         )
     }
 
+    private fun snoozePendingIntent(kind: ReminderKind): PendingIntent {
+        val intent = Intent(context, ReminderReceiver::class.java)
+            .setAction(ACTION_REMINDER)
+            .putExtra(EXTRA_KIND, kind.name)
+        return PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_SNOOZE_BASE + kind.ordinal,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     companion object {
         const val ACTION_REMINDER = "com.workledger.app.action.LOCAL_REMINDER"
+        const val ACTION_SNOOZE = "com.workledger.app.action.SNOOZE_REMINDER"
         const val EXTRA_KIND = "reminder_kind"
         private const val REQUEST_CODE_BASE = 4200
+        private const val REQUEST_CODE_SNOOZE_BASE = 4210
         private const val WINDOW_MILLIS = 15 * 60 * 1000L
     }
 }

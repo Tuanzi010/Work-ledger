@@ -1,5 +1,7 @@
 import java.util.Properties
 import java.util.Base64
+import java.util.concurrent.TimeUnit
+import java.time.Instant
 
 plugins {
     id("com.android.application")
@@ -40,6 +42,22 @@ val hasLedgerSigning = ledgerKeystore != null &&
     !ledgerKeyAlias.isNullOrBlank() &&
     !ledgerKeyPassword.isNullOrBlank()
 
+val buildTimestampUtc = Instant.now().toString()
+val buildCommitShort = runCatching {
+    val process = ProcessBuilder("git", "rev-parse", "--short=8", "HEAD")
+        .directory(rootDir)
+        .redirectError(ProcessBuilder.Redirect.DISCARD)
+        .start()
+    if (!process.waitFor(2, TimeUnit.SECONDS)) {
+        process.destroyForcibly()
+        "source"
+    } else {
+        process.inputStream.bufferedReader().use { reader -> reader.readText().trim() }
+            .takeIf { process.exitValue() == 0 && it.isNotBlank() }
+            ?: "source"
+    }
+}.getOrDefault("source")
+
 android {
     namespace = "com.workledger.app"
     compileSdk = 35
@@ -48,8 +66,10 @@ android {
         applicationId = "com.workledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "1.0.0"
+        versionCode = 63
+        versionName = "1.2.0"
+        buildConfigField("String", "BUILD_TIMESTAMP_UTC", "\"$buildTimestampUtc\"")
+        buildConfigField("String", "BUILD_COMMIT_SHORT", "\"$buildCommitShort\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -180,3 +200,4 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+

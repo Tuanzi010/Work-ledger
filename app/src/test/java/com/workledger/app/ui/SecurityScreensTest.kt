@@ -9,10 +9,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.workledger.app.domain.AppLockConfig
+import com.workledger.app.domain.AppLockDelay
 import com.workledger.app.domain.AppLockMethod
 import com.workledger.app.ui.theme.WorkLedgerTheme
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -66,6 +68,9 @@ class SecurityScreensTest {
                     onEnableLock = {},
                     onDisableLock = {},
                     onBiometricChange = {},
+                    onAutoLockDelayChange = {},
+                    onHideInRecentsChange = {},
+                    onRegenerateRecoveryCode = {},
                     onLockNow = {},
                 )
             }
@@ -91,6 +96,9 @@ class SecurityScreensTest {
                     onEnableLock = {},
                     onDisableLock = {},
                     onBiometricChange = {},
+                    onAutoLockDelayChange = {},
+                    onHideInRecentsChange = {},
+                    onRegenerateRecoveryCode = {},
                     onLockNow = {},
                 )
             }
@@ -104,4 +112,47 @@ class SecurityScreensTest {
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
     }
+
+    @Test
+    fun securitySettingsChangesAutoLockDelayAndRecentTaskPrivacy() {
+        var selectedDelay = AppLockDelay.IMMEDIATE
+        var hideInRecents = false
+        composeRule.setContent {
+            WorkLedgerTheme {
+                SecuritySettingsScreen(
+                    config = AppLockConfig(
+                        loaded = true,
+                        enabled = true,
+                        method = AppLockMethod.PIN,
+                        pinSaltHex = "aa",
+                        pinHashHex = "bb",
+                        autoLockDelay = selectedDelay,
+                        hideInRecents = hideInRecents,
+                    ),
+                    biometricAvailable = false,
+                    onBack = {},
+                    onSetPin = {},
+                    onSetPattern = {},
+                    onSelectMethod = {},
+                    onEnableLock = {},
+                    onDisableLock = {},
+                    onBiometricChange = {},
+                    onAutoLockDelayChange = { selectedDelay = it },
+                    onHideInRecentsChange = { hideInRecents = it },
+                    onRegenerateRecoveryCode = {},
+                    onLockNow = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("app_lock_delay_thirty_seconds")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("app_lock_hide_recents_toggle")
+            .performScrollTo()
+            .performClick()
+        assertTrue(selectedDelay == AppLockDelay.THIRTY_SECONDS)
+        assertTrue(hideInRecents)
+    }
+
 }

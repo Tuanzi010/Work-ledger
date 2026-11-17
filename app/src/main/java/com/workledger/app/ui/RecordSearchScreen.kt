@@ -990,7 +990,7 @@ private fun RecordChoiceDialog(
                 .padding(horizontal = 28.dp)
                 .testTag("record_choice_dialog"),
             shape = RoundedCornerShape(20.dp),
-            color = Color(0xFFF9F9F9),
+            color = ElevatedBackground,
         ) {
             Column {
                 Column(

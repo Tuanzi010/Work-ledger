@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="record_today"
+        android:shortcutLongLabel="@string/shortcut_today_long"
+        android:shortcutShortLabel="@string/shortcut_today_short">
+        <intent
+            android:action="com.workledger.app.action.SHORTCUT_TODAY"
+            android:targetClass="com.workledger.app.MainActivity"
+            android:targetPackage="com.workledger.app" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="record_yesterday"
+        android:shortcutLongLabel="@string/shortcut_yesterday_long"
+        android:shortcutShortLabel="@string/shortcut_yesterday_short">
+        <intent
+            android:action="com.workledger.app.action.SHORTCUT_YESTERDAY"
+            android:targetClass="com.workledger.app.MainActivity"
+            android:targetPackage="com.workledger.app" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="view_statistics"
+        android:shortcutLongLabel="@string/shortcut_statistics_long"
+        android:shortcutShortLabel="@string/shortcut_statistics_short">
+        <intent
+            android:action="com.workledger.app.action.SHORTCUT_STATISTICS"
+            android:targetClass="com.workledger.app.MainActivity"
+            android:targetPackage="com.workledger.app" />
+    </shortcut>
+</shortcuts>

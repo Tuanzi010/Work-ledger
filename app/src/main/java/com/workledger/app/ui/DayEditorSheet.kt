@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +68,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,10 +81,13 @@ import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.LeavePortion
 import com.workledger.app.domain.LeaveType
 import com.workledger.app.domain.RotationSlot
+import com.workledger.app.domain.RecordTemplate
+import com.workledger.app.domain.RecordTemplateManagement
 import com.workledger.app.domain.ShiftTemplate
 import com.workledger.app.domain.ShiftType
 import com.workledger.app.domain.SurfaceOpacity
 import com.workledger.app.domain.TimeEntryMode
+import com.workledger.app.domain.TodaySuggestion
 import com.workledger.app.domain.UserSettings
 import com.workledger.app.domain.WorkDay
 import com.workledger.app.domain.WorkLedgerMath
@@ -100,6 +105,7 @@ import com.workledger.app.ui.theme.IosRed
 import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
+import com.workledger.app.ui.theme.LocalLedgerDarkTheme
 import com.workledger.app.ui.theme.LocalReduceMotion
 import com.workledger.app.ui.theme.WorkLedgerMotion
 import com.workledger.app.ui.theme.motionTween
@@ -115,12 +121,18 @@ fun DayEditorSheet(
     copyCandidate: WorkDay?,
     settings: UserSettings,
     templates: List<ShiftTemplate>,
+    recordTemplates: List<RecordTemplate> = emptyList(),
     plannedSlot: RotationSlot?,
+    holidayPayMultiplierBp: Int? =
+        settings.holidayPay.effectiveMultiplier(date),
+    scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
     isToday: Boolean,
     quickPrefillSource: WorkDay? = null,
+    suggestion: TodaySuggestion? = null,
     isSaving: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (DayDraft) -> Unit,
+    onSaveRecordTemplate: (RecordTemplate) -> Unit = {},
     onDelete: (LocalDate) -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
@@ -128,6 +140,7 @@ fun DayEditorSheet(
     val glassIntensity = rememberLiquidGlassIntensity()
     val standardGlass = LocalLiquidGlassRenderQuality.current ==
         LiquidGlassRenderQuality.STANDARD
+    val darkTheme = LocalLedgerDarkTheme.current
     val configuredSheetOpacity = SurfaceOpacity.normalize(
         settings.sheetBackgroundOpacityPercent,
     ) / 100f
@@ -216,8 +229,27 @@ fun DayEditorSheet(
                 ?: 5,
         )
     }
+    val overtimePresets = listOf(0, 30, 60, 90, 120, 180)
+    val initialOvertimeChoice = seed?.overtimeMinutes
     var overtimeChoice by rememberSaveable(date.toString()) {
-        mutableStateOf(seed?.overtimeMinutes)
+        mutableStateOf(initialOvertimeChoice)
+    }
+    var overtimeChoiceExplicit by rememberSaveable(date.toString()) {
+        mutableStateOf(existing?.status == DayStatus.WORKING)
+    }
+    var customOvertimeExpanded by rememberSaveable(date.toString()) {
+        mutableStateOf(
+            initialOvertimeChoice != null &&
+                initialOvertimeChoice !in overtimePresets,
+        )
+    }
+    var customOvertimeText by rememberSaveable(date.toString()) {
+        mutableStateOf(
+            initialOvertimeChoice
+                ?.takeIf { it !in overtimePresets }
+                ?.let(WorkLedgerMath::formatHours)
+                .orEmpty(),
+        )
     }
     var leaveType by rememberSaveable(date.toString()) {
         mutableStateOf(
@@ -243,6 +275,18 @@ fun DayEditorSheet(
     var selectedTemplateId by rememberSaveable(date.toString()) {
         mutableStateOf(seed?.shiftTemplateId ?: initialTemplate?.id)
     }
+    var selectedRecordTemplateId by rememberSaveable(date.toString()) {
+        mutableStateOf<String?>(null)
+    }
+    var showRecordTemplateNameDialog by rememberSaveable(date.toString()) {
+        mutableStateOf(false)
+    }
+    val activeRecordTemplates = RecordTemplateManagement.active(recordTemplates)
+    LaunchedEffect(settings.recordTemplatesEnabled) {
+        if (!settings.recordTemplatesEnabled) {
+            showRecordTemplateNameDialog = false
+        }
+    }
     var showMore by rememberSaveable(date.toString()) {
         mutableStateOf(
             existing != null &&
@@ -250,6 +294,9 @@ fun DayEditorSheet(
         )
     }
     var showDeleteConfirmation by rememberSaveable(date.toString()) {
+        mutableStateOf(false)
+    }
+    var suggestionIgnored by rememberSaveable(date.toString()) {
         mutableStateOf(false)
     }
     var temporaryExpanded by rememberSaveable(
@@ -294,11 +341,33 @@ fun DayEditorSheet(
     } else {
         totalMinutes
     }
-    val canSave = !working || when (entryMode) {
-        TimeEntryMode.DURATION -> totalMinutes > 0
-        TimeEntryMode.CLOCK ->
-            timedCalculation != null && timedCalculation.roundedMinutes > 0
-    }
+    val parsedCustomOvertimeMinutes =
+        WorkLedgerMath.parseDurationHoursToMinutes(customOvertimeText)
+    val overtimeSelectionValid = !customOvertimeExpanded ||
+        (
+            parsedCustomOvertimeMinutes != null &&
+                parsedCustomOvertimeMinutes in 0..effectiveTotalMinutes
+            )
+    val canSave = (
+        !working || when (entryMode) {
+            TimeEntryMode.DURATION -> totalMinutes > 0
+            TimeEntryMode.CLOCK ->
+                timedCalculation != null && timedCalculation.roundedMinutes > 0
+        }
+        ) && overtimeSelectionValid
+    val cycle = settings.payCycleContaining(date)
+    val scheduledWorkday = scheduledWorkdayOverrides[date]
+        ?: (date.dayOfWeek in settings.workdays)
+    val cyclePlannedDays = WorkLedgerMath.plannedDays(
+        start = cycle.start,
+        end = cycle.end,
+        workdays = settings.workdays,
+        scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+    )
+    val effectiveHourlyRate = WorkLedgerMath.derivedHourlyRateCents(
+        settings = settings,
+        plannedDays = cyclePlannedDays,
+    )
     val incomePreview = when {
         working && effectiveTotalMinutes > 0 && settings.hasIncomeConfigured ->
             WorkLedgerMath.calculateDayIncomeForSettings(
@@ -311,6 +380,9 @@ fun DayEditorSheet(
                     overtimeMinutes = overtimeChoice,
                 ),
                 settings = settings,
+                plannedDayCount = cyclePlannedDays,
+                holidayPayMultiplierBp = holidayPayMultiplierBp,
+                isScheduledWorkday = scheduledWorkday,
             )
 
         status == DayStatus.LEAVE &&
@@ -329,24 +401,50 @@ fun DayEditorSheet(
                     leavePaid = true,
                 ),
                 settings = settings,
+                plannedDayCount = cyclePlannedDays,
+                holidayPayMultiplierBp = holidayPayMultiplierBp,
+                isScheduledWorkday = scheduledWorkday,
             )
 
         else -> null
     }
-    val cycle = settings.payCycleContaining(date)
-    val cyclePlannedDays = WorkLedgerMath.plannedDays(
-        start = cycle.start,
-        end = cycle.end,
-        workdays = settings.workdays,
-    )
-    val effectiveHourlyRate = WorkLedgerMath.derivedHourlyRateCents(
-        settings = settings,
-        plannedDays = cyclePlannedDays,
-    )
+    fun clampOvertime(nextTotal: Int) {
+        val current = overtimeChoice ?: return
+        val clamped = current.coerceIn(0, nextTotal)
+        if (clamped == current) return
+        overtimeChoice = clamped
+        if (customOvertimeExpanded) {
+            customOvertimeText = WorkLedgerMath.formatHours(clamped)
+        }
+    }
+
+    fun selectOvertime(next: Int?) {
+        overtimeChoice = next
+        overtimeChoiceExplicit = true
+        customOvertimeExpanded = false
+    }
+
+    fun openCustomOvertime() {
+        val initial = (overtimeChoice ?: 0)
+            .coerceIn(0, effectiveTotalMinutes)
+        overtimeChoice = initial
+        overtimeChoiceExplicit = true
+        customOvertimeExpanded = true
+        customOvertimeText = WorkLedgerMath.formatHours(initial)
+    }
+
+    fun updateCustomOvertime(next: String) {
+        customOvertimeText = next.take(8)
+        overtimeChoiceExplicit = true
+        val parsed = WorkLedgerMath.parseDurationHoursToMinutes(customOvertimeText)
+        if (parsed != null && parsed <= effectiveTotalMinutes) {
+            overtimeChoice = parsed
+        }
+    }
 
     fun setTotal(next: Int) {
         totalMinutes = next.coerceIn(0, WorkLedgerMath.MAX_DAY_MINUTES)
-        overtimeChoice = overtimeChoice?.takeIf { it <= totalMinutes }
+        clampOvertime(totalMinutes)
     }
 
     fun applyClockTimes(nextStart: Int, nextEnd: Int) {
@@ -361,7 +459,7 @@ fun DayEditorSheet(
             breakMinutes = breakMinutes,
             timeRoundingMinutes = timeRoundingMinutes,
         )?.roundedMinutes ?: 0
-        overtimeChoice = overtimeChoice?.takeIf { it <= nextTotal }
+        clampOvertime(nextTotal)
     }
 
     fun applyTemplate(template: ShiftTemplate?) {
@@ -377,7 +475,6 @@ fun DayEditorSheet(
         entryMode = TimeEntryMode.CLOCK
         val nextTotal = template.calculation?.roundedMinutes ?: 0
         setTotal(nextTotal)
-        overtimeChoice = overtimeChoice?.takeIf { it <= nextTotal }
     }
 
     fun chooseEntryMode(next: TimeEntryMode) {
@@ -428,6 +525,13 @@ fun DayEditorSheet(
                 ?: settings.timeRoundingMinutes
         }
         overtimeChoice = source.overtimeMinutes
+        overtimeChoiceExplicit = true
+        customOvertimeExpanded = source.overtimeMinutes != null &&
+            source.overtimeMinutes !in overtimePresets
+        customOvertimeText = source.overtimeMinutes
+            ?.takeIf { customOvertimeExpanded }
+            ?.let(WorkLedgerMath::formatHours)
+            .orEmpty()
         leaveType = source.leaveType
             ?.takeIf { source.status == DayStatus.LEAVE }
             ?: if (source.status == DayStatus.LEAVE) LeaveType.ANNUAL else null
@@ -437,6 +541,98 @@ fun DayEditorSheet(
             ?.takeIf { id -> templates.any { it.id == id } }
         note = ""
     }
+
+    fun applyRecordTemplate(template: RecordTemplate) {
+        selectedRecordTemplateId = template.id
+        status = template.status
+        shift = template.shift
+        entryMode = if (
+            template.startMinuteOfDay != null &&
+            template.endMinuteOfDay != null
+        ) {
+            TimeEntryMode.CLOCK
+        } else {
+            TimeEntryMode.DURATION
+        }
+        totalMinutes = template.totalMinutes
+            .coerceIn(0, WorkLedgerMath.MAX_DAY_MINUTES)
+        if (entryMode == TimeEntryMode.CLOCK) {
+            startMinuteOfDay = template.startMinuteOfDay
+                ?.coerceIn(0, WorkLedgerMath.MINUTES_PER_DAY - 1)
+                ?: DEFAULT_START_MINUTE
+            endMinuteOfDay = template.endMinuteOfDay
+                ?.coerceIn(0, WorkLedgerMath.MINUTES_PER_DAY - 1)
+                ?: startMinuteOfDay
+            breakMinutes = template.breakMinutes
+                ?.coerceIn(0, WorkLedgerMath.MAX_DAY_MINUTES)
+                ?: 0
+            timeRoundingMinutes = template.timeRoundingMinutes
+                ?.takeIf { it in WorkLedgerMath.supportedTimeRounding }
+                ?: settings.timeRoundingMinutes
+        }
+        overtimeChoice = template.overtimeMinutes
+            ?.coerceIn(0, template.totalMinutes)
+        overtimeChoiceExplicit = template.overtimeMinutes != null
+        customOvertimeExpanded = template.overtimeMinutes != null &&
+            template.overtimeMinutes !in overtimePresets
+        customOvertimeText = template.overtimeMinutes
+            ?.takeIf { customOvertimeExpanded }
+            ?.let(WorkLedgerMath::formatHours)
+            .orEmpty()
+        leaveType = template.leaveType
+            ?.takeIf { template.status == DayStatus.LEAVE }
+            ?: if (template.status == DayStatus.LEAVE) LeaveType.ANNUAL else null
+        leavePortion = template.leavePortion
+        leavePaid = template.leavePaid && template.status == DayStatus.LEAVE
+        selectedTemplateId = template.shiftTemplateId
+            ?.takeIf { id -> templates.any { it.id == id } }
+        note = template.note
+        showMore = template.note.isNotBlank() || template.overtimeMinutes != null
+    }
+
+    fun applySuggestion(source: TodaySuggestion) {
+        status = source.status
+        shift = source.shift
+        totalMinutes = source.totalMinutes
+            .coerceIn(0, WorkLedgerMath.MAX_DAY_MINUTES)
+        entryMode = if (
+            source.startMinuteOfDay != null &&
+            source.endMinuteOfDay != null
+        ) {
+            TimeEntryMode.CLOCK
+        } else {
+            TimeEntryMode.DURATION
+        }
+        if (entryMode == TimeEntryMode.CLOCK) {
+            startMinuteOfDay = source.startMinuteOfDay
+                ?.coerceIn(0, WorkLedgerMath.MINUTES_PER_DAY - 1)
+                ?: DEFAULT_START_MINUTE
+            endMinuteOfDay = source.endMinuteOfDay
+                ?.coerceIn(0, WorkLedgerMath.MINUTES_PER_DAY - 1)
+                ?: endMinuteOfDay
+            breakMinutes = source.breakMinutes.coerceAtLeast(0)
+            timeRoundingMinutes = settings.timeRoundingMinutes
+        }
+        overtimeChoice = null
+        overtimeChoiceExplicit = false
+        customOvertimeExpanded = false
+        customOvertimeText = ""
+        leaveType = source.leaveType
+            ?.takeIf { source.status == DayStatus.LEAVE }
+            ?: if (source.status == DayStatus.LEAVE) LeaveType.ANNUAL else null
+        leavePortion = source.leavePortion
+        leavePaid = false
+        selectedTemplateId = null
+        selectedRecordTemplateId = null
+        note = source.note.take(200)
+        showMore = note.isNotBlank()
+        suggestionIgnored = true
+    }
+
+    val showSuggestion = existing == null &&
+        quickPrefillSource == null &&
+        suggestion != null &&
+        !suggestionIgnored
 
     fun submit() {
         if (!canSave || isSaving) return
@@ -499,6 +695,7 @@ fun DayEditorSheet(
                             brush = liquidGlassFrostBrush(
                                 progress = glassProgress,
                                 intensity = glassIntensity,
+                                dark = darkTheme,
                             ),
                         )
                     }
@@ -516,6 +713,7 @@ fun DayEditorSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "${date.monthValue}月${date.dayOfMonth}日",
+                            modifier = Modifier.testTag("day_editor_title"),
                             style = MaterialTheme.typography.headlineMedium,
                             color = IosLabel,
                         )
@@ -568,6 +766,14 @@ fun DayEditorSheet(
                         .verticalScroll(contentScrollState)
                         .padding(top = 4.dp, bottom = 8.dp),
                 ) {
+                    if (showSuggestion) {
+                        DaySuggestionBanner(
+                            suggestion = suggestion!!,
+                            onApply = { applySuggestion(suggestion) },
+                            onIgnore = { suggestionIgnored = true },
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
                     if (existing == null && copyCandidate != null) {
                         TextButton(
                             onClick = ::copyPrevious,
@@ -608,10 +814,69 @@ fun DayEditorSheet(
                         optionTag = { value -> "day_status_${value.name}" },
                     )
 
+                    if (settings.recordTemplatesEnabled) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "记录模板",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = IosSecondaryLabel,
+                            )
+                            TextButton(
+                                onClick = { showRecordTemplateNameDialog = true },
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("record_template_save"),
+                            ) {
+                                Text(
+                                    text = "保存当前",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = IosBlue,
+                                )
+                            }
+                        }
+                        if (activeRecordTemplates.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("record_template_selector")
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                activeRecordTemplates.forEach { template ->
+                                    DayTemplateChip(
+                                        label = template.name,
+                                        shortLabel = template.name.take(1),
+                                        accent = IosGreen,
+                                        soft = IosGreenSoft,
+                                        selected = selectedRecordTemplateId == template.id,
+                                        testTag = "record_template_${template.id}",
+                                        onClick = { applyRecordTemplate(template) },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        } else {
+                            Text(
+                                text = "保存后可从任意日期一键带入状态、工时、加班与备注",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = IosTertiaryLabel,
+                            )
+                        }
+                    }
+
                     Column {
                         if (working) {
-                            Spacer(Modifier.height(18.dp))
-                            if (templates.isNotEmpty()) {
+                            if (
+                                settings.shiftTemplateApplyEnabled &&
+                                templates.isNotEmpty()
+                            ) {
+                                Spacer(Modifier.height(18.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -660,6 +925,8 @@ fun DayEditorSheet(
                                         )
                                     }
                                 }
+                                Spacer(Modifier.height(14.dp))
+                            } else {
                                 Spacer(Modifier.height(14.dp))
                             }
                             EntryModeControl(
@@ -729,9 +996,7 @@ fun DayEditorSheet(
                                                     timeRoundingMinutes =
                                                         timeRoundingMinutes,
                                                 )?.roundedMinutes ?: 0
-                                            overtimeChoice = overtimeChoice?.takeIf {
-                                                it <= nextTotal
-                                            }
+                                            clampOvertime(nextTotal)
                                         },
                                         onRoundingChange = { minutes ->
                                             timeRoundingMinutes = minutes
@@ -742,9 +1007,7 @@ fun DayEditorSheet(
                                                     breakMinutes = breakMinutes,
                                                     timeRoundingMinutes = minutes,
                                                 )?.roundedMinutes ?: 0
-                                            overtimeChoice = overtimeChoice?.takeIf {
-                                                it <= nextTotal
-                                            }
+                                            clampOvertime(nextTotal)
                                         },
                                     )
                                 } else {
@@ -758,7 +1021,9 @@ fun DayEditorSheet(
                             }
                             if (!canSave) {
                                 Text(
-                                    text = if (entryMode == TimeEntryMode.CLOCK) {
+                                    text = if (!overtimeSelectionValid) {
+                                        "请输入不超过总工时的自定义加班时长"
+                                    } else if (entryMode == TimeEntryMode.CLOCK) {
                                         "扣除休息后工时需大于 0"
                                     } else {
                                         "工时需大于 0；休息请切换状态"
@@ -847,11 +1112,26 @@ fun DayEditorSheet(
                             working = working,
                             note = note,
                             overtimeChoice = overtimeChoice,
+                            overtimeChoiceExplicit = overtimeChoiceExplicit,
                             totalMinutes = effectiveTotalMinutes,
-                            standardMinutes = settings.standardMinutes,
+                            automaticOvertimeDescription =
+                                if (date.dayOfWeek in settings.workdays) {
+                                    "自动：超过标准 ${
+                                        WorkLedgerMath.formatHoursWithUnit(
+                                            settings.standardMinutes,
+                                        )
+                                    } 的部分算加班"
+                                } else {
+                                    "自动：休息日全部工时算加班"
+                                },
+                            customOvertimeExpanded = customOvertimeExpanded,
+                            customOvertimeText = customOvertimeText,
+                            customOvertimeValid = overtimeSelectionValid,
                             onToggle = { showMore = !showMore },
                             onNoteChange = { note = it.take(200) },
-                            onOvertimeChange = { overtimeChoice = it },
+                            onOvertimeChange = ::selectOvertime,
+                            onCustomOvertimeExpand = ::openCustomOvertime,
+                            onCustomOvertimeChange = ::updateCustomOvertime,
                         )
                     }
 
@@ -930,6 +1210,48 @@ fun DayEditorSheet(
             onDismiss = { showDeleteConfirmation = false },
         )
     }
+
+    if (showRecordTemplateNameDialog && settings.recordTemplatesEnabled) {
+        RecordTemplateNameDialog(
+            onDismiss = { showRecordTemplateNameDialog = false },
+            onConfirm = { name ->
+                showRecordTemplateNameDialog = false
+                val selectedTemplate = templates.firstOrNull {
+                    it.id == selectedTemplateId
+                }
+                onSaveRecordTemplate(
+                    RecordTemplate(
+                        name = name,
+                        status = status,
+                        shift = shift,
+                        totalMinutes = if (working) effectiveTotalMinutes else 0,
+                        startMinuteOfDay = startMinuteOfDay.takeIf {
+                            working && entryMode == TimeEntryMode.CLOCK
+                        },
+                        endMinuteOfDay = endMinuteOfDay.takeIf {
+                            working && entryMode == TimeEntryMode.CLOCK
+                        },
+                        breakMinutes = breakMinutes.takeIf {
+                            working && entryMode == TimeEntryMode.CLOCK
+                        },
+                        timeRoundingMinutes = timeRoundingMinutes.takeIf {
+                            working && entryMode == TimeEntryMode.CLOCK
+                        },
+                        shiftTemplateId = selectedTemplate?.id,
+                        leaveType = leaveType.takeIf {
+                            status == DayStatus.LEAVE
+                        },
+                        leavePortion = leavePortion,
+                        leavePaid = leavePaid && status == DayStatus.LEAVE,
+                        overtimeMinutes = overtimeChoice.takeIf {
+                            working && overtimeChoiceExplicit
+                        },
+                        note = note.take(200),
+                    ),
+                )
+            },
+        )
+    }
 }
 
 /**
@@ -953,7 +1275,7 @@ private fun EditorIncomeCard(
         }
         if (income.regularMinutes > 0) {
             if (isNotEmpty()) append(" + ")
-            append(if (settings.incomeMode == IncomeMode.MONTHLY) "基本 " else "正常 ")
+            append(if (settings.incomeMode != IncomeMode.HOURLY) "基本 " else "正常 ")
             append(WorkLedgerMath.formatHoursWithUnit(income.regularMinutes))
             if (settings.incomeMode == IncomeMode.HOURLY) {
                 append(" × ¥")
@@ -962,15 +1284,24 @@ private fun EditorIncomeCard(
         }
         if (income.overtimeMinutes > 0) {
             if (isNotEmpty()) append(" + ")
-            if (income.regularMinutes == 0) {
+            if (income.holidayPay) {
+                append("法定节假日 ")
+            } else if (income.regularMinutes == 0) {
                 append("休息日 ")
             } else {
                 append("加班 ")
             }
             append(WorkLedgerMath.formatHoursWithUnit(income.overtimeMinutes))
-            append(" × ")
-            append(WorkLedgerMath.formatMultiplier(income.overtimeMultiplierBp))
-            if (settings.incomeMode == IncomeMode.MONTHLY) {
+            val fixedRate = income.overtimeHourlyRateCents
+            if (fixedRate != null) {
+                append(" × ¥")
+                append(WorkLedgerMath.formatHourlyRate(fixedRate))
+                append("/小时")
+            } else {
+                append(" × ")
+                append(WorkLedgerMath.formatMultiplier(income.overtimeMultiplierBp))
+            }
+            if (settings.incomeMode != IncomeMode.HOURLY && fixedRate == null) {
                 append("（折算 ¥")
                 append(WorkLedgerMath.formatHourlyRate(effectiveHourlyRateCents))
                 append("/h）")
@@ -1004,8 +1335,8 @@ private fun EditorIncomeCard(
             )
         }
         Text(
-            text = if (settings.incomeMode == IncomeMode.MONTHLY) {
-                "月薪折算"
+            text = if (settings.incomeMode != IncomeMode.HOURLY) {
+                "${settings.incomeMode.label}折算"
             } else {
                 "估算"
             },
@@ -1097,7 +1428,7 @@ private fun DurationPad(
     totalMinutes: Int,
     onSelect: (Int) -> Unit,
 ) {
-    val values = (0..23).map { it * 30 }
+    val values = (0..29).map { it * 30 }
     Column(modifier = Modifier.fillMaxWidth()) {
         values.chunked(6).forEach { row ->
             Row(
@@ -1281,13 +1612,31 @@ private fun MorePanel(
     working: Boolean,
     note: String,
     overtimeChoice: Int?,
+    overtimeChoiceExplicit: Boolean,
     totalMinutes: Int,
-    standardMinutes: Int,
+    automaticOvertimeDescription: String,
+    customOvertimeExpanded: Boolean,
+    customOvertimeText: String,
+    customOvertimeValid: Boolean,
     onToggle: () -> Unit,
     onNoteChange: (String) -> Unit,
     onOvertimeChange: (Int?) -> Unit,
+    onCustomOvertimeExpand: () -> Unit,
+    onCustomOvertimeChange: (String) -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
+    val overtimePresets = listOf(0, 30, 60, 90, 120, 180)
+    val customOvertimeSelected = customOvertimeExpanded
+    val customOvertimeLabel = if (
+        customOvertimeSelected &&
+        customOvertimeValid &&
+        overtimeChoice != null &&
+        overtimeChoice !in overtimePresets
+    ) {
+        WorkLedgerMath.formatHoursWithUnit(overtimeChoice)
+    } else {
+        "自定义"
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1302,7 +1651,7 @@ private fun MorePanel(
                 .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (overtimeChoice != null || note.isNotBlank()) {
+            if (overtimeChoiceExplicit || note.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .padding(end = 7.dp)
@@ -1361,34 +1710,86 @@ private fun MorePanel(
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        modifier = Modifier
+                            .testTag("day_editor_overtime_row")
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         OvertimeChip(
                             label = "自动",
                             selected = overtimeChoice == null,
                             enabled = true,
+                            testTag = "day_editor_overtime_auto",
                             onClick = { onOvertimeChange(null) },
                         )
-                        listOf(0, 30, 60, 90, 120, 180).forEach { minutes ->
+                        overtimePresets.forEach { minutes ->
                             OvertimeChip(
                                 label = WorkLedgerMath.formatHoursWithUnit(minutes),
-                                selected = overtimeChoice == minutes,
+                                selected =
+                                    !customOvertimeSelected &&
+                                        overtimeChoice == minutes,
                                 enabled = minutes <= totalMinutes,
+                                testTag = "day_editor_overtime_$minutes",
                                 onClick = { onOvertimeChange(minutes) },
                             )
                         }
+                        OvertimeChip(
+                            label = customOvertimeLabel,
+                            selected = customOvertimeSelected,
+                            enabled = totalMinutes > 0,
+                            testTag = "day_editor_overtime_custom",
+                            onClick = onCustomOvertimeExpand,
+                        )
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = if (overtimeChoice == null) {
-                            "自动：超过标准 ${WorkLedgerMath.formatHoursWithUnit(standardMinutes)} 的部分算加班"
+                            automaticOvertimeDescription
                         } else {
                             "手动填写后，月汇总以这个数为准"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = IosSecondaryLabel,
                     )
+                    if (customOvertimeSelected) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = customOvertimeText,
+                            onValueChange = onCustomOvertimeChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("day_editor_custom_overtime_input"),
+                            label = { Text("自定义加班时长（小时）") },
+                            placeholder = { Text("0.75") },
+                            singleLine = true,
+                            isError = !customOvertimeValid,
+                            supportingText = {
+                                Text(
+                                    if (customOvertimeValid) {
+                                        "按分钟保存，不能超过总工时"
+                                    } else {
+                                        "请输入 0 到 ${
+                                            WorkLedgerMath.formatHoursWithUnit(
+                                                totalMinutes,
+                                            )
+                                        } 之间的时长"
+                                    },
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = IosBlue,
+                                unfocusedBorderColor = Color.Transparent,
+                                cursorColor = IosBlue,
+                                focusedContainerColor = ElevatedBackground,
+                                unfocusedContainerColor = ElevatedBackground,
+                            ),
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                 }
 
@@ -1436,6 +1837,7 @@ private fun OvertimeChip(
     label: String,
     selected: Boolean,
     enabled: Boolean,
+    testTag: String? = null,
     onClick: () -> Unit,
 ) {
     Box(
@@ -1455,6 +1857,7 @@ private fun OvertimeChip(
                 onClickLabel = label,
                 onClick = onClick,
             )
+            .then(if (testTag == null) Modifier else Modifier.testTag(testTag))
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1634,3 +2037,4 @@ private fun defaultEndMinute(
         end
     }
 }
+

@@ -107,6 +107,7 @@ import com.workledger.app.ui.theme.IosOrangeSoft
 import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
+import com.workledger.app.ui.theme.LocalLedgerDarkTheme
 import com.workledger.app.ui.theme.LocalReduceMotion
 import com.workledger.app.ui.theme.SystemBackground
 import com.workledger.app.ui.theme.WorkLedgerMotion
@@ -488,12 +489,34 @@ fun LedgerBottomBar(
     val glassIntensity = rememberLiquidGlassIntensity()
     val standardGlass = LocalLiquidGlassRenderQuality.current ==
         LiquidGlassRenderQuality.STANDARD
+    val darkTheme = LocalLedgerDarkTheme.current
     val effectiveBackgroundOpacity = effectiveSurfaceOpacity(
         configuredOpacity = backgroundOpacity,
         glassProgress = glassProgress,
     )
     val glassVisualProgress = glassProgress * glassIntensity
     val barShape = RoundedCornerShape(26.dp)
+    val barBackgroundColor = ElevatedBackground.copy(
+        alpha = effectiveBackgroundOpacity,
+    )
+    val bottomBarBrush = if (standardGlass) {
+        liquidGlassBottomBarBrush(
+            progress = glassProgress,
+            intensity = glassIntensity,
+            dark = darkTheme,
+        )
+    } else {
+        null
+    }
+    val bottomFrostBrush = if (standardGlass) {
+        liquidGlassFrostBrush(
+            progress = glassProgress,
+            intensity = glassIntensity,
+            dark = darkTheme,
+        )
+    } else {
+        null
+    }
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val windowSpec = LocalWorkLedgerWindowSpec.current
     val itemHeight = windowSpec.bottomBarItemHeightDp.dp
@@ -586,22 +609,18 @@ fun LedgerBottomBar(
                     spotColor = Color.Black.copy(alpha = 0.10f),
                 )
                 .clip(barShape)
-                .background(
-                    ElevatedBackground.copy(alpha = effectiveBackgroundOpacity),
-                )
+                .background(barBackgroundColor)
                 .drawBehind {
-                    if (glassProgress > 0f && standardGlass) {
+                    if (
+                        glassProgress > 0f &&
+                        bottomBarBrush != null &&
+                        bottomFrostBrush != null
+                    ) {
                         drawRect(
-                            brush = liquidGlassBottomBarBrush(
-                                progress = glassProgress,
-                                intensity = glassIntensity,
-                            ),
+                            brush = bottomBarBrush,
                         )
                         drawRect(
-                            brush = liquidGlassFrostBrush(
-                                progress = glassProgress,
-                                intensity = glassIntensity,
-                            ),
+                            brush = bottomFrostBrush,
                         )
                     }
                 }
@@ -609,7 +628,7 @@ fun LedgerBottomBar(
                     width = 0.5.dp + 0.5.dp * glassProgress,
                     color = androidx.compose.ui.graphics.lerp(
                         IosSeparator.copy(alpha = 0.38f),
-                        LiquidGlassBorder,
+                        liquidGlassBorderColor(darkTheme),
                         glassVisualProgress,
                     ),
                     shape = barShape,
@@ -645,10 +664,12 @@ fun LedgerBottomBar(
                                     brush = liquidGlassSelectionBrush(
                                         progress = glassProgress,
                                         intensity = glassIntensity,
+                                        dark = darkTheme,
                                     ),
                                 )
+                                val highlight = liquidGlassHighlightColor(darkTheme)
                                 drawRect(
-                                    color = LiquidGlassHighlight.copy(
+                                    color = highlight.copy(
                                         alpha = 0.58f * glassVisualProgress,
                                     ),
                                     size = androidx.compose.ui.geometry.Size(

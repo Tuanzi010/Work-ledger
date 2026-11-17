@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import com.workledger.app.domain.AppLockCodec
+import com.workledger.app.domain.AppLockDelay
 import com.workledger.app.domain.AppLockMethod
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -188,6 +189,46 @@ class AppLockRepositoryTest {
             assertEquals(AppLockMethod.PIN, config.method)
             assertTrue(config.isActive)
             assertTrue(config.hasPin)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun autoLockDelayAndRecentTaskPrivacyAreIndependentDevicePreferences() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "app-lock-privacy-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val repository = AppLockRepository(store)
+            repository.setPin("2468")
+
+            val defaults = repository.config.first()
+            assertEquals(AppLockDelay.IMMEDIATE, defaults.autoLockDelay)
+            assertFalse(defaults.hideInRecents)
+
+            repository.setAutoLockDelay(AppLockDelay.ONE_MINUTE)
+            repository.setHideInRecents(true)
+            val configured = repository.config.first()
+            assertEquals(AppLockDelay.ONE_MINUTE, configured.autoLockDelay)
+            assertTrue(configured.hideInRecents)
+
+            store.edit { preferences ->
+                preferences[stringPreferencesKey("app_lock_auto_lock_delay")] =
+                    "FUTURE_VALUE"
+            }
+            assertEquals(
+                AppLockDelay.IMMEDIATE,
+                repository.config.first().autoLockDelay,
+            )
         } finally {
             scope.cancel()
             file.delete()

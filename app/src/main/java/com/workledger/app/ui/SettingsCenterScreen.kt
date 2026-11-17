@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,17 +45,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.workledger.app.domain.LiquidGlassIntensity
 import com.workledger.app.domain.SettingsSearch
 import com.workledger.app.domain.SettingsSearchEntry
 import com.workledger.app.domain.SettingsSearchId
 import com.workledger.app.domain.SurfaceOpacity
+import com.workledger.app.domain.ThemeMode
 import com.workledger.app.domain.UserSettings
 import com.workledger.app.ui.theme.ElevatedBackground
 import com.workledger.app.ui.theme.IosBlue
@@ -69,6 +74,7 @@ import com.workledger.app.ui.theme.IosOrangeSoft
 import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
+import com.workledger.app.ui.theme.LocalLedgerDarkTheme
 import com.workledger.app.ui.theme.LocalReduceMotion
 import com.workledger.app.ui.theme.WorkLedgerMotion
 import com.workledger.app.ui.theme.WorkLedgerTokens
@@ -84,10 +90,16 @@ fun SettingsCenterScreen(
     onBack: () -> Unit,
     onOpenExperimental: () -> Unit,
     onReduceMotionChanged: (Boolean) -> Unit,
+    onThemeModeChanged: (ThemeMode) -> Unit = {},
+    onDynamicColorChanged: (Boolean) -> Unit = {},
+    onRecordTemplatesEnabledChanged: (Boolean) -> Unit = {},
+    onShiftTemplateApplyEnabledChanged: (Boolean) -> Unit = {},
+    onOpenRecordTemplates: () -> Unit = {},
     onOpenProfiles: () -> Unit,
     onOpenReminders: () -> Unit,
     onOpenSecurity: () -> Unit,
     onOpenDataHealth: () -> Unit,
+    onOpenAutoBackup: () -> Unit = {},
     onExportBackup: () -> Unit,
     onExportSettingsBackup: () -> Unit,
     onExportEncryptedBackup: () -> Unit,
@@ -96,8 +108,11 @@ fun SettingsCenterScreen(
     onImportCsv: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenProjectAbout: () -> Unit,
+    onOpenIncome: () -> Unit = {},
+    onOpenGlobalSearch: () -> Unit = {},
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showThemeModeDialog by rememberSaveable { mutableStateOf(false) }
     val searchResults = remember(searchQuery) {
         SettingsSearch.search(searchQuery)
     }
@@ -128,11 +143,19 @@ fun SettingsCenterScreen(
                 results = searchResults,
                 settings = settings,
                 onReduceMotionChanged = onReduceMotionChanged,
+                onOpenThemeMode = { showThemeModeDialog = true },
+                onDynamicColorChanged = onDynamicColorChanged,
+                onRecordTemplatesEnabledChanged =
+                    onRecordTemplatesEnabledChanged,
+                onShiftTemplateApplyEnabledChanged =
+                    onShiftTemplateApplyEnabledChanged,
+                onOpenRecordTemplates = onOpenRecordTemplates,
                 onOpenExperimental = onOpenExperimental,
                 onOpenProfiles = onOpenProfiles,
                 onOpenReminders = onOpenReminders,
                 onOpenSecurity = onOpenSecurity,
                 onOpenDataHealth = onOpenDataHealth,
+                onOpenAutoBackup = onOpenAutoBackup,
                 onExportBackup = onExportBackup,
                 onExportSettingsBackup = onExportSettingsBackup,
                 onExportEncryptedBackup = onExportEncryptedBackup,
@@ -141,10 +164,26 @@ fun SettingsCenterScreen(
                 onImportCsv = onImportCsv,
                 onOpenAbout = onOpenAbout,
                 onOpenProjectAbout = onOpenProjectAbout,
+                onOpenIncome = onOpenIncome,
+                onOpenGlobalSearch = onOpenGlobalSearch,
             )
             Spacer(Modifier.height(24.dp))
         } else {
         SettingsHero()
+
+        Spacer(Modifier.height(16.dp))
+        IosSectionHeader(text = "查找")
+        IosGroup {
+            SettingsNavigationRow(
+                symbol = "搜",
+                title = "全库搜索",
+                subtitle = "记录、设置、模板与开源许可一次查找",
+                symbolBackground = IosBlueSoft,
+                symbolColor = IosBlue,
+                testTag = "settings_global_search",
+                onClick = onOpenGlobalSearch,
+            )
+        }
 
         Spacer(Modifier.height(20.dp))
         IosSectionHeader(text = "外观与交互")
@@ -164,6 +203,31 @@ fun SettingsCenterScreen(
                 onCheckedChange = onReduceMotionChanged,
             )
             IosDivider(startPadding = 58.dp)
+            SettingsNavigationRow(
+                symbol = "明",
+                title = "显示模式",
+                subtitle = themeModeLabel(settings.themeMode),
+                symbolBackground = IosBlueSoft,
+                symbolColor = IosBlue,
+                testTag = "settings_theme_mode",
+                onClick = { showThemeModeDialog = true },
+            )
+            IosDivider(startPadding = 58.dp)
+            SettingsSwitchRow(
+                symbol = "色",
+                title = "莫奈动态取色",
+                subtitle = if (settings.dynamicColorEnabled) {
+                    "已开启 · 跟随系统壁纸与深浅色"
+                } else {
+                    "使用记一笔蓝绿配色"
+                },
+                checked = settings.dynamicColorEnabled,
+                testTag = "settings_dynamic_color",
+                symbolBackground = IosBlueSoft,
+                symbolColor = IosBlue,
+                onCheckedChange = onDynamicColorChanged,
+            )
+            IosDivider(startPadding = 58.dp)
             SettingsInfoRow(
                 symbol = "帧",
                 title = "高刷新率适配",
@@ -181,6 +245,62 @@ fun SettingsCenterScreen(
                 symbolColor = IosOrange,
                 testTag = "settings_experimental",
                 onClick = onOpenExperimental,
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+        IosSectionHeader(
+            text = "快捷录入",
+            trailing = if (
+                settings.recordTemplatesEnabled ||
+                settings.shiftTemplateApplyEnabled
+            ) {
+                "已启用"
+            } else {
+                "按需开启"
+            },
+        )
+        IosGroup {
+            SettingsSwitchRow(
+                symbol = "录",
+                title = "记录模板",
+                subtitle = if (settings.recordTemplatesEnabled) {
+                    "已开启 · 记一笔可保存与套用"
+                } else {
+                    "开启后在记一笔中显示"
+                },
+                checked = settings.recordTemplatesEnabled,
+                testTag = "settings_record_templates_enabled",
+                symbolBackground = IosGreenSoft,
+                symbolColor = IosGreen,
+                onCheckedChange = onRecordTemplatesEnabledChanged,
+            )
+            if (settings.recordTemplatesEnabled) {
+                IosDivider(startPadding = 58.dp)
+                SettingsNavigationRow(
+                    symbol = "理",
+                    title = "管理记录模板",
+                    subtitle = "查看、检查或删除已保存模板",
+                    symbolBackground = IosGreenSoft,
+                    symbolColor = IosGreen,
+                    testTag = "settings_manage_record_templates",
+                    onClick = onOpenRecordTemplates,
+                )
+            }
+            IosDivider(startPadding = 58.dp)
+            SettingsSwitchRow(
+                symbol = "班",
+                title = "套用班次",
+                subtitle = if (settings.shiftTemplateApplyEnabled) {
+                    "已开启 · 记一笔可快速带入时间"
+                } else {
+                    "开启后在记一笔中显示"
+                },
+                checked = settings.shiftTemplateApplyEnabled,
+                testTag = "settings_shift_template_apply_enabled",
+                symbolBackground = IosBlueSoft,
+                symbolColor = IosBlue,
+                onCheckedChange = onShiftTemplateApplyEnabledChanged,
             )
         }
 
@@ -233,6 +353,20 @@ fun SettingsCenterScreen(
                 symbolColor = IosBlue,
                 testTag = "profile_data_health",
                 onClick = onOpenDataHealth,
+            )
+            IosDivider(startPadding = 58.dp)
+            SettingsNavigationRow(
+                symbol = "轮",
+                title = "自动备份",
+                subtitle = if (settings.autoBackupEnabled) {
+                    "已开启 · 每 ${settings.autoBackupIntervalDays} 天轮换"
+                } else {
+                    "选择本地目录，按计划保留多个 JSON"
+                },
+                symbolBackground = IosGreenSoft,
+                symbolColor = IosGreen,
+                testTag = "settings_auto_backup",
+                onClick = onOpenAutoBackup,
             )
             IosDivider(startPadding = 58.dp)
             SettingsActionRow(
@@ -328,12 +462,143 @@ fun SettingsCenterScreen(
         )
         Spacer(Modifier.height(24.dp))
         }
+        if (showThemeModeDialog) {
+            ThemeModePickerDialog(
+                selected = settings.themeMode,
+                onSelect = { mode ->
+                    showThemeModeDialog = false
+                    onThemeModeChanged(mode)
+                },
+                onDismiss = { showThemeModeDialog = false },
+            )
+        }
+        }
+    }
+}
+
+private fun themeModeLabel(mode: ThemeMode): String = when (mode) {
+    ThemeMode.SYSTEM -> "跟随系统 · 自动切换"
+    ThemeMode.LIGHT -> "浅色 · 始终使用"
+    ThemeMode.DARK -> "深色 · 始终使用"
+}
+
+@Composable
+private fun ThemeModePickerDialog(
+    selected: ThemeMode,
+    onSelect: (ThemeMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        Surface(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .fillMaxWidth()
+                .testTag("theme_mode_dialog"),
+            shape = RoundedCornerShape(24.dp),
+            color = ElevatedBackground,
+            contentColor = IosLabel,
+            shadowElevation = 22.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "显示模式",
+                    modifier = Modifier.padding(
+                        start = 22.dp,
+                        top = 20.dp,
+                        end = 22.dp,
+                        bottom = 12.dp,
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = IosLabel,
+                )
+                ThemeMode.entries.forEachIndexed { index, mode ->
+                    if (index > 0) IosDivider(startPadding = 22.dp)
+                    ThemeModeOptionRow(
+                        mode = mode,
+                        selected = mode == selected,
+                        onClick = { onSelect(mode) },
+                    )
+                }
+                IosDivider(startPadding = 0.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("theme_mode_cancel"),
+                    ) {
+                        Text("取消", color = IosBlue)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
+private fun ThemeModeOptionRow(
+    mode: ThemeMode,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .testTag("theme_mode_option_${mode.name.lowercase()}")
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .semantics { this.selected = selected }
+            .padding(horizontal = 22.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = when (mode) {
+                    ThemeMode.SYSTEM -> "跟随系统"
+                    ThemeMode.LIGHT -> "浅色"
+                    ThemeMode.DARK -> "深色"
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                color = IosLabel,
+            )
+            Text(
+                text = when (mode) {
+                    ThemeMode.SYSTEM -> "随系统设置自动切换"
+                    ThemeMode.LIGHT -> "始终使用浅色界面"
+                    ThemeMode.DARK -> "始终使用深色界面"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = if (selected) "✓" else "",
+            style = MaterialTheme.typography.titleMedium,
+            color = IosBlue,
+        )
+    }
+}
+
+@Composable
 private fun SettingsHero() {
+    val darkTheme = LocalLedgerDarkTheme.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -349,7 +614,7 @@ private fun SettingsHero() {
                     Brush.linearGradient(
                         listOf(
                             IosBlueSoft.copy(alpha = 0.84f),
-                            Color.White.copy(alpha = 0.94f),
+                            ElevatedBackground.copy(alpha = 0.94f),
                             IosOrangeSoft.copy(alpha = 0.48f),
                         ),
                     ),
@@ -360,7 +625,12 @@ private fun SettingsHero() {
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .background(Color.White.copy(alpha = 0.82f), CircleShape),
+                        .background(
+                            ElevatedBackground.copy(
+                                alpha = if (darkTheme) 0.62f else 0.82f,
+                            ),
+                            CircleShape,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -426,11 +696,17 @@ private fun SettingsSearchResults(
     results: List<SettingsSearchEntry>,
     settings: UserSettings,
     onReduceMotionChanged: (Boolean) -> Unit,
+    onOpenThemeMode: () -> Unit,
+    onDynamicColorChanged: (Boolean) -> Unit,
+    onRecordTemplatesEnabledChanged: (Boolean) -> Unit,
+    onShiftTemplateApplyEnabledChanged: (Boolean) -> Unit,
+    onOpenRecordTemplates: () -> Unit,
     onOpenExperimental: () -> Unit,
     onOpenProfiles: () -> Unit,
     onOpenReminders: () -> Unit,
     onOpenSecurity: () -> Unit,
     onOpenDataHealth: () -> Unit,
+    onOpenAutoBackup: () -> Unit,
     onExportBackup: () -> Unit,
     onExportSettingsBackup: () -> Unit,
     onExportEncryptedBackup: () -> Unit,
@@ -439,6 +715,8 @@ private fun SettingsSearchResults(
     onImportCsv: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenProjectAbout: () -> Unit,
+    onOpenIncome: () -> Unit,
+    onOpenGlobalSearch: () -> Unit,
 ) {
     Spacer(Modifier.height(18.dp))
     IosSectionHeader(
@@ -477,16 +755,31 @@ private fun SettingsSearchResults(
                 entry = entry,
                 settings = settings,
                 onReduceMotionChanged = onReduceMotionChanged,
+                onDynamicColorChanged = onDynamicColorChanged,
+                onRecordTemplatesEnabledChanged =
+                    onRecordTemplatesEnabledChanged,
+                onShiftTemplateApplyEnabledChanged =
+                    onShiftTemplateApplyEnabledChanged,
                 onClick = {
                     when (entry.id) {
-                        SettingsSearchId.REDUCE_MOTION,
+                        SettingsSearchId.GLOBAL_SEARCH -> onOpenGlobalSearch()
+                        SettingsSearchId.REDUCE_MOTION -> Unit
+                        SettingsSearchId.THEME_MODE -> onOpenThemeMode()
+                        SettingsSearchId.DYNAMIC_COLOR,
                         SettingsSearchId.REFRESH_RATE,
                         -> Unit
+                        SettingsSearchId.RECORD_TEMPLATES -> {
+                            if (settings.recordTemplatesEnabled) {
+                                onOpenRecordTemplates()
+                            }
+                        }
+                        SettingsSearchId.SHIFT_TEMPLATE_APPLY -> Unit
                         SettingsSearchId.EXPERIMENTAL -> onOpenExperimental()
                         SettingsSearchId.PROFILES -> onOpenProfiles()
                         SettingsSearchId.REMINDERS -> onOpenReminders()
                         SettingsSearchId.SECURITY -> onOpenSecurity()
                         SettingsSearchId.DATA_HEALTH -> onOpenDataHealth()
+                        SettingsSearchId.AUTO_BACKUP -> onOpenAutoBackup()
                         SettingsSearchId.BACKUP -> onExportBackup()
                         SettingsSearchId.ENCRYPTED_BACKUP -> onExportEncryptedBackup()
                         SettingsSearchId.SETTINGS_BACKUP -> onExportSettingsBackup()
@@ -495,6 +788,7 @@ private fun SettingsSearchResults(
                         SettingsSearchId.IMPORT_CSV -> onImportCsv()
                         SettingsSearchId.ABOUT -> onOpenAbout()
                         SettingsSearchId.PROJECT_ABOUT -> onOpenProjectAbout()
+                        SettingsSearchId.INCOME_SETTINGS -> onOpenIncome()
                     }
                 },
             )
@@ -510,16 +804,25 @@ private fun SettingsSearchResultRow(
     entry: SettingsSearchEntry,
     settings: UserSettings,
     onReduceMotionChanged: (Boolean) -> Unit,
+    onDynamicColorChanged: (Boolean) -> Unit,
+    onRecordTemplatesEnabledChanged: (Boolean) -> Unit,
+    onShiftTemplateApplyEnabledChanged: (Boolean) -> Unit,
     onClick: () -> Unit,
 ) {
     val symbol = when (entry.id) {
+        SettingsSearchId.GLOBAL_SEARCH -> "搜"
         SettingsSearchId.REDUCE_MOTION -> "动"
+        SettingsSearchId.THEME_MODE -> "明"
+        SettingsSearchId.DYNAMIC_COLOR -> "色"
         SettingsSearchId.REFRESH_RATE -> "帧"
         SettingsSearchId.EXPERIMENTAL -> "验"
+        SettingsSearchId.RECORD_TEMPLATES -> "录"
+        SettingsSearchId.SHIFT_TEMPLATE_APPLY -> "班"
         SettingsSearchId.PROFILES -> "工"
         SettingsSearchId.REMINDERS -> "铃"
         SettingsSearchId.SECURITY -> "锁"
         SettingsSearchId.DATA_HEALTH -> "检"
+        SettingsSearchId.AUTO_BACKUP -> "轮"
         SettingsSearchId.BACKUP -> "备"
         SettingsSearchId.ENCRYPTED_BACKUP -> "密"
         SettingsSearchId.SETTINGS_BACKUP -> "设"
@@ -528,6 +831,7 @@ private fun SettingsSearchResultRow(
         SettingsSearchId.IMPORT_CSV -> "↓"
         SettingsSearchId.ABOUT -> "i"
         SettingsSearchId.PROJECT_ABOUT -> "项"
+        SettingsSearchId.INCOME_SETTINGS -> "薪"
     }
     if (entry.id == SettingsSearchId.REDUCE_MOTION) {
         SettingsSwitchRow(
@@ -542,6 +846,45 @@ private fun SettingsSearchResultRow(
         )
         return
     }
+    if (entry.id == SettingsSearchId.DYNAMIC_COLOR) {
+        SettingsSwitchRow(
+            symbol = symbol,
+            title = entry.title,
+            subtitle = entry.subtitle,
+            checked = settings.dynamicColorEnabled,
+            testTag = "settings_dynamic_color",
+            symbolBackground = IosBlueSoft,
+            symbolColor = IosBlue,
+            onCheckedChange = onDynamicColorChanged,
+        )
+        return
+    }
+    if (entry.id == SettingsSearchId.RECORD_TEMPLATES) {
+        SettingsSwitchRow(
+            symbol = symbol,
+            title = entry.title,
+            subtitle = entry.subtitle,
+            checked = settings.recordTemplatesEnabled,
+            testTag = "settings_record_templates_enabled",
+            symbolBackground = IosGreenSoft,
+            symbolColor = IosGreen,
+            onCheckedChange = onRecordTemplatesEnabledChanged,
+        )
+        return
+    }
+    if (entry.id == SettingsSearchId.SHIFT_TEMPLATE_APPLY) {
+        SettingsSwitchRow(
+            symbol = symbol,
+            title = entry.title,
+            subtitle = entry.subtitle,
+            checked = settings.shiftTemplateApplyEnabled,
+            testTag = "settings_shift_template_apply_enabled",
+            symbolBackground = IosBlueSoft,
+            symbolColor = IosBlue,
+            onCheckedChange = onShiftTemplateApplyEnabledChanged,
+        )
+        return
+    }
     if (entry.id == SettingsSearchId.REFRESH_RATE) {
         SettingsInfoRow(
             symbol = symbol,
@@ -553,14 +896,29 @@ private fun SettingsSearchResultRow(
         )
         return
     }
+    if (entry.id == SettingsSearchId.THEME_MODE) {
+        SettingsNavigationRow(
+            symbol = symbol,
+            title = entry.title,
+            subtitle = themeModeLabel(settings.themeMode),
+            symbolBackground = IosBlueSoft,
+            symbolColor = IosBlue,
+            testTag = "settings_theme_mode",
+            onClick = onClick,
+        )
+        return
+    }
     val isNavigation = entry.id in setOf(
+        SettingsSearchId.GLOBAL_SEARCH,
         SettingsSearchId.EXPERIMENTAL,
         SettingsSearchId.PROFILES,
         SettingsSearchId.REMINDERS,
         SettingsSearchId.SECURITY,
         SettingsSearchId.DATA_HEALTH,
+        SettingsSearchId.AUTO_BACKUP,
         SettingsSearchId.ABOUT,
         SettingsSearchId.PROJECT_ABOUT,
+        SettingsSearchId.INCOME_SETTINGS,
     )
     if (isNavigation) {
         SettingsNavigationRow(
@@ -806,6 +1164,7 @@ fun ExperimentalSettingsScreen(
 
 @Composable
 private fun ExperimentalHero(settings: UserSettings) {
+    val darkTheme = LocalLedgerDarkTheme.current
     val activeCount = listOf(
         settings.liquidGlassEnabled,
         settings.miuixExperimentalEnabled,
@@ -829,7 +1188,12 @@ private fun ExperimentalHero(settings: UserSettings) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .background(Color.White.copy(alpha = 0.78f), CircleShape),
+                    .background(
+                        ElevatedBackground.copy(
+                            alpha = if (darkTheme) 0.62f else 0.78f,
+                        ),
+                        CircleShape,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -950,6 +1314,7 @@ private fun GlassPreviewCard(settings: UserSettings) {
     ) / 100f
     val standardGlass = LocalLiquidGlassRenderQuality.current ==
         LiquidGlassRenderQuality.STANDARD
+    val darkTheme = LocalLedgerDarkTheme.current
 
     Surface(
         modifier = Modifier
@@ -967,7 +1332,9 @@ private fun GlassPreviewCard(settings: UserSettings) {
                     .height(40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(
-                        Color.White.copy(alpha = 0.86f),
+                        ElevatedBackground.copy(
+                            alpha = if (darkTheme) 0.72f else 0.86f,
+                        ),
                     )
                     .drawBehind {
                         if (standardGlass) {
@@ -975,12 +1342,14 @@ private fun GlassPreviewCard(settings: UserSettings) {
                                 brush = liquidGlassTopBarBrush(
                                     progress = 1f,
                                     intensity = intensity,
+                                    dark = darkTheme,
                                 ),
                             )
                             drawRect(
                                 brush = liquidGlassFrostBrush(
                                     progress = 1f,
                                     intensity = intensity,
+                                    dark = darkTheme,
                                 ),
                             )
                         }
@@ -1011,12 +1380,14 @@ private fun GlassPreviewCard(settings: UserSettings) {
                                 brush = liquidGlassBottomBarBrush(
                                     progress = 1f,
                                     intensity = intensity,
+                                    dark = darkTheme,
                                 ),
                             )
                             drawRect(
                                 brush = liquidGlassFrostBrush(
                                     progress = 1f,
                                     intensity = intensity,
+                                    dark = darkTheme,
                                 ),
                             )
                         }
@@ -1070,6 +1441,7 @@ private fun GlassPreviewCard(settings: UserSettings) {
                                 brush = liquidGlassFrostBrush(
                                     progress = 1f,
                                     intensity = intensity,
+                                    dark = darkTheme,
                                 ),
                             )
                         }
@@ -1442,7 +1814,7 @@ private fun experimentalSubtitle(settings: UserSettings): String {
 private fun reminderSummary(settings: UserSettings): String {
     val enabled = buildList {
         if (settings.endOfDayReminderEnabled) add("下班")
-        if (settings.monthEndReminderEnabled) add("月末")
+        if (settings.monthEndReminderEnabled) add("工资周期")
         if (settings.backupReminderEnabled) add("备份")
     }
     return if (enabled.isEmpty()) {

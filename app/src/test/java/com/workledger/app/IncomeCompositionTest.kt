@@ -18,10 +18,12 @@ class IncomeCompositionTest {
                 attendanceBonusCents = 50,
                 mealAllowanceCents = 20,
                 transportAllowanceCents = 30,
+                customAllowanceCents = 40,
                 oneTimeBonusCents = 400,
                 oneTimeAllowanceCents = 50,
                 backPayCents = 60,
                 deductionCents = 70,
+                customDeductionCents = 25,
                 oneTimeDeductionCents = 80,
             ),
         )
@@ -36,11 +38,11 @@ class IncomeCompositionTest {
             composition.segments.map { it.kind },
         )
         assertEquals(
-            listOf(1_000L, 500L, 200L, 510L),
+            listOf(1_000L, 500L, 240L, 510L),
             composition.segments.map { it.amountCents },
         )
-        assertEquals(2_210L, composition.grossCents)
-        assertEquals(150L, composition.deductionCents)
+        assertEquals(2_250L, composition.grossCents)
+        assertEquals(175L, composition.deductionCents)
     }
 
     @Test

@@ -40,8 +40,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.workledger.app.domain.ReportExport
+import com.workledger.app.domain.ReportComparison
 import com.workledger.app.domain.ReportMath
 import com.workledger.app.domain.ReportMonthRow
+import com.workledger.app.domain.ReportPeriod
 import com.workledger.app.domain.WorkDay
 import com.workledger.app.domain.WorkReport
 import com.workledger.app.domain.WorkLedgerMath
@@ -106,10 +108,19 @@ fun ReportScreen(
         parseReportDate(endText) ?: state.selectedMonth.atEndOfMonth()
     }
     val invalidRange = end.isBefore(start)
+    val scheduledWorkdayOverrides = state.calendarOverrides.associate { override ->
+        override.date to when {
+            override.type.forcesWorkday -> true
+            override.isDayOff -> false
+            else -> override.date.dayOfWeek in state.settings.workdays
+        }
+    }
     val report = remember(
         records,
         state.settings,
         state.incomeAdjustments,
+        state.holidayPayMultipliers,
+        scheduledWorkdayOverrides,
         start,
         end,
         state.today,
@@ -121,7 +132,42 @@ fun ReportScreen(
             start = start,
             end = end,
             generatedOn = state.today,
+            holidayPayMultipliers = state.holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
         )
+    }
+    val previousPeriod = remember(mode, year, start, end) {
+        if (mode == ReportMode.ANNUAL) {
+            ReportPeriod(
+                start = LocalDate.of(year - 1, 1, 1),
+                end = LocalDate.of(year - 1, 12, 31),
+            )
+        } else {
+            ReportMath.previousPeriod(start, end)
+        }
+    }
+    val previousReport = remember(
+        records,
+        state.settings,
+        state.incomeAdjustments,
+        state.holidayPayMultipliers,
+        scheduledWorkdayOverrides,
+        previousPeriod,
+        state.today,
+    ) {
+        ReportMath.build(
+            records = records,
+            settings = state.settings,
+            adjustments = state.incomeAdjustments,
+            start = previousPeriod.start,
+            end = previousPeriod.end,
+            generatedOn = state.today,
+            holidayPayMultipliers = state.holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+        )
+    }
+    val comparison = remember(report, previousReport) {
+        ReportMath.compare(report, previousReport)
     }
     val title = ReportExport.title(report)
     val dateTarget = ReportDateTarget.entries
@@ -241,7 +287,12 @@ fun ReportScreen(
 
             Spacer(Modifier.height(WorkLedgerTokens.SectionGap))
             IosSectionHeader(text = "区间汇总")
-            ReportSummaryCard(report = report, title = title)
+            ReportSummaryCard(
+                report = report,
+                title = title,
+                comparison = comparison,
+                annual = mode == ReportMode.ANNUAL,
+            )
 
             Spacer(Modifier.height(WorkLedgerTokens.SectionGap))
             IosSectionHeader(text = "月度对比")
@@ -427,7 +478,12 @@ private fun YearArrow(
 }
 
 @Composable
-private fun ReportSummaryCard(report: WorkReport, title: String) {
+private fun ReportSummaryCard(
+    report: WorkReport,
+    title: String,
+    comparison: ReportComparison,
+    annual: Boolean,
+) {
     var detailsExpanded by rememberSaveable { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -501,6 +557,11 @@ private fun ReportSummaryCard(report: WorkReport, title: String) {
                 }
             }
             Spacer(Modifier.height(4.dp))
+            ReportComparisonStrip(
+                comparison = comparison,
+                annual = annual,
+            )
+            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -568,6 +629,122 @@ private fun ReportFact(
             color = IosSecondaryLabel,
         )
     }
+}
+
+@Composable
+private fun ReportComparisonStrip(
+    comparison: ReportComparison,
+    annual: Boolean,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("report_comparison"),
+        shape = RoundedCornerShape(WorkLedgerTokens.InnerRadius),
+        color = IosBlueSoft.copy(alpha = 0.62f),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+            Text(
+                text = if (annual) "较上年" else "较上期",
+                style = MaterialTheme.typography.labelMedium,
+                color = IosBlue,
+            )
+            Text(
+                text = "${reportDateFormatter.format(comparison.previousStart)} 至 " +
+                    reportDateFormatter.format(comparison.previousEnd),
+                style = MaterialTheme.typography.labelSmall,
+                color = IosSecondaryLabel,
+            )
+            Spacer(Modifier.height(6.dp))
+            if (!comparison.hasPreviousData) {
+                Text(
+                    text = "上期暂无记录，暂不计算变化",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                )
+            } else {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    ReportComparisonFact(
+                        label = "工时",
+                        value = comparisonValue(
+                            comparison.minutesPercent,
+                            comparison.minutesDelta,
+                            " 分钟",
+                            " 小时",
+                        ),
+                        positive = comparison.minutesDelta >= 0,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ReportComparisonFact(
+                        label = "出勤",
+                        value = signedDays(comparison.workingDaysDelta),
+                        positive = comparison.workingDaysDelta >= 0,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ReportComparisonFact(
+                        label = "逐日收入",
+                        value = signedMoney(comparison.dayIncomeDeltaCents),
+                        positive = comparison.dayIncomeDeltaCents >= 0,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportComparisonFact(
+    label: String,
+    value: String,
+    positive: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            color = when {
+                value == "持平" -> IosSecondaryLabel
+                positive -> IosGreen
+                else -> IosOrange
+            },
+            maxLines = 1,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = IosSecondaryLabel,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun comparisonValue(
+    percent: Int?,
+    delta: Int,
+    minuteSuffix: String,
+    hourSuffix: String,
+): String = when {
+    delta == 0 -> "持平"
+    percent != null -> {
+        val sign = if (percent >= 0) "增加 " else "减少 "
+        "$sign${kotlin.math.abs(percent)}%"
+    }
+    delta > 0 -> "+${delta}$minuteSuffix"
+    else -> "${delta}$hourSuffix"
+}
+
+private fun signedDays(delta: Int): String = when {
+    delta == 0 -> "持平"
+    delta > 0 -> "+$delta 天"
+    else -> "$delta 天"
+}
+
+private fun signedMoney(delta: Long): String = when {
+    delta == 0L -> "持平"
+    delta > 0 -> "+${WorkLedgerMath.formatMoney(delta)}"
+    else -> "-${WorkLedgerMath.formatMoney(-delta)}"
 }
 
 @Composable

@@ -131,7 +131,6 @@ class MiuixMainScreenshotTest {
                                     onToday = {},
                                     onSelectMonth = {},
                                     onOpenIncomeSettings = {},
-                                    onOpenIncomeAdjustments = {},
                                     onOpenRecords = {},
                                     onOpenReports = {},
                                 )

@@ -202,52 +202,26 @@ data class CalendarDayContext(
     }
 
     /**
-     * 自定义标记与轮班计划、已有记录、官方假期之间的冲突提示。
-     * 只用于提示，不自动改动任何记录。
+     * 自定义日历的优先级高于默认工作日、轮班计划和官方节假日。
+     * 因此只有已有真实记录与自定义状态矛盾时才保留冲突提示。
+     * 这里不会自动改动任何记录。
      */
+    @Suppress("UNUSED_PARAMETER")
     fun conflictNotice(
         plannedSlot: RotationSlot?,
         record: WorkDay?,
         templates: List<ShiftTemplate> = emptyList(),
     ): String? {
         val custom = override ?: return null
-        val notices = mutableListOf<String>()
-        holiday
-            ?.takeIf { it.isConfirmed && it.name != custom.displayName }
-            ?.let { official ->
-                notices += "与官方${official.name}重叠，按你的“${custom.displayName}”显示"
-            }
-        if (makeupWorkday && custom.isDayOff) {
-            notices += "官方这天是调休上班日，已被你标记为${custom.type.label}"
-        }
-        if (!custom.isDayOff && !makeupWorkday) {
-            when (plannedSlot) {
-                is RotationSlot.Shift -> Unit
-                RotationSlot.Rest -> notices += "轮班计划把这天排为休息"
-                RotationSlot.Leave -> notices += "轮班计划把这天排为请假"
-                null -> Unit
-            }
-        }
-        if (custom.isDayOff) {
-            when (plannedSlot) {
-                is RotationSlot.Shift -> {
-                    val name = templates.firstOrNull { it.id == plannedSlot.templateId }?.name
-                        ?: "班次"
-                    notices += "轮班计划把这天排为$name"
-                }
-
-                RotationSlot.Rest, RotationSlot.Leave, null -> Unit
-            }
-        }
         record?.let { existing ->
             val status = existing.status.label
             if (custom.isDayOff && status == DayStatus.WORKING.label) {
-                notices += "这天已有 ${status}记录，标记只作提醒"
+                return "提示：这天已有 ${status}记录，标记只作提醒"
             } else if (!custom.isDayOff && status != DayStatus.WORKING.label) {
-                notices += "这天已记为$status，标记只作提醒"
+                return "提示：这天已记为$status，标记只作提醒"
             }
         }
-        return notices.firstOrNull()?.let { "提示：$it" }
+        return null
     }
 
     private fun buildMark(): CalendarDayMark {

@@ -192,6 +192,34 @@ abstract class WorkDayDao {
         }
     }
 
+    /** 仅当数据库内容仍与预期完全一致时删除，避免撤销覆盖用户后续修改。 */
+    @Transaction
+    open suspend fun deleteIfUnchanged(entities: List<WorkDayEntity>): Int {
+        if (entities.isEmpty()) return 0
+        val current = entities
+            .groupBy(WorkDayEntity::profileId)
+            .flatMap { (profileId, rows) ->
+                getByDatesForProfile(
+                    profileId,
+                    rows.map(WorkDayEntity::date),
+                )
+            }
+            .associateBy { it.profileId to it.date }
+        check(
+            entities.all { expected ->
+                current[expected.profileId to expected.date] == expected
+            },
+        ) {
+            "A newer record exists"
+        }
+        entities
+            .groupBy(WorkDayEntity::profileId)
+            .forEach { (profileId, rows) ->
+                deleteByDatesForProfile(profileId, rows.map(WorkDayEntity::date))
+            }
+        return entities.size
+    }
+
     private companion object {
         const val MAX_SQLITE_BIND_ARGUMENTS = 900
     }

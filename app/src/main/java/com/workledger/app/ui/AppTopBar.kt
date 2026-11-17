@@ -31,9 +31,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,11 +67,13 @@ import com.workledger.app.ui.theme.IosBlueSoft
 import com.workledger.app.ui.theme.IosLabel
 import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosSeparator
+import com.workledger.app.ui.theme.LocalLedgerDarkTheme
 import com.workledger.app.ui.theme.LocalReduceMotion
 import com.workledger.app.ui.theme.SystemBackground
 import com.workledger.app.ui.theme.WorkLedgerMotion
 import com.workledger.app.ui.theme.motionTween
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.collect
 
 enum class TopBarMark {
     BRAND,
@@ -97,6 +102,7 @@ fun WorkLedgerTopBar(
     val glassIntensity = rememberLiquidGlassIntensity()
     val standardGlass = LocalLiquidGlassRenderQuality.current ==
         LiquidGlassRenderQuality.STANDARD
+    val darkTheme = LocalLedgerDarkTheme.current
     val collapseProgress by animateFloatAsState(
         targetValue = if (collapsed) 1f else 0f,
         animationSpec = motionTween(
@@ -110,6 +116,30 @@ fun WorkLedgerTopBar(
     val markSize = lerp(40.dp, 30.dp, collapseProgress)
     val titleSize = lerp(24.sp, 18.sp, collapseProgress)
     val titleLineHeight = lerp(30.sp, 24.sp, collapseProgress)
+    val topBarBaseColor = liquidGlassTopBarBaseColor(
+        glassProgress = glassProgress,
+        backgroundOpacity = backgroundOpacity,
+        dark = darkTheme,
+    )
+    val topBarBrush = if (standardGlass) {
+        liquidGlassTopBarBrush(
+            progress = glassProgress,
+            intensity = glassIntensity,
+            dark = darkTheme,
+        )
+    } else {
+        null
+    }
+    val frostBrush = if (standardGlass) {
+        liquidGlassFrostBrush(
+            progress = glassProgress,
+            intensity = glassIntensity,
+            dark = darkTheme,
+        )
+    } else {
+        null
+    }
+    val glassHighlight = liquidGlassHighlightColor(darkTheme)
 
     Box(
         modifier = modifier
@@ -117,28 +147,17 @@ fun WorkLedgerTopBar(
             .background(SystemBackground)
             .drawBehind {
                 if (glassProgress > 0f) {
-                    drawRect(
-                        color = liquidGlassTopBarBaseColor(
-                            glassProgress = glassProgress,
-                            backgroundOpacity = backgroundOpacity,
-                        ),
-                    )
-                    if (standardGlass) {
+                    drawRect(color = topBarBaseColor)
+                    if (topBarBrush != null && frostBrush != null) {
                         drawRect(
-                            brush = liquidGlassTopBarBrush(
-                                progress = glassProgress,
-                                intensity = glassIntensity,
-                            ),
+                            brush = topBarBrush,
                         )
                         drawRect(
-                            brush = liquidGlassFrostBrush(
-                                progress = glassProgress,
-                                intensity = glassIntensity,
-                            ),
+                            brush = frostBrush,
                         )
                         drawRect(
-                            color = LiquidGlassHighlight.copy(
-                                alpha = LiquidGlassHighlight.alpha *
+                            color = glassHighlight.copy(
+                                alpha = glassHighlight.alpha *
                                     glassProgress *
                                     glassIntensity,
                             ),
@@ -318,15 +337,22 @@ fun WorkLedgerTopBar(
 
 /**
  * 根页面把滚动位置交给顶栏，但顶栏不反向持有页面滚动状态。
- * 24dp 后才折叠，避免轻微回弹时在展开/折叠之间抖动。
+ * 折叠与展开使用不同阈值，避免滚动临界点反复触发动画。
  */
 @Composable
 internal fun rememberTopBarCollapsed(scrollState: ScrollState): Boolean {
-    val threshold = with(LocalDensity.current) { 24.dp.roundToPx() }
-    val collapsed = remember(scrollState, threshold) {
-        derivedStateOf { scrollState.value > threshold }
+    val collapseAt = with(LocalDensity.current) { 48.dp.roundToPx() }
+    val expandAt = with(LocalDensity.current) { 12.dp.roundToPx() }
+    var collapsed by remember(scrollState) { mutableStateOf(false) }
+    LaunchedEffect(scrollState, collapseAt, expandAt) {
+        snapshotFlow { scrollState.value }.collect { value ->
+            when {
+                !collapsed && value > collapseAt -> collapsed = true
+                collapsed && value < expandAt -> collapsed = false
+            }
+        }
     }
-    return collapsed.value
+    return collapsed
 }
 
 @Composable

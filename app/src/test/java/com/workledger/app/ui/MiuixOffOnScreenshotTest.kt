@@ -14,7 +14,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.workledger.app.domain.HolidayPaySettings
 import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.UserSettings
 import com.workledger.app.domain.WidgetSnapshot
@@ -22,6 +25,7 @@ import com.workledger.app.ui.theme.SystemBackground
 import com.workledger.app.ui.theme.WorkLedgerTheme
 import java.io.File
 import java.io.FileOutputStream
+import java.time.DayOfWeek
 import java.time.LocalDate
 import org.junit.Rule
 import org.junit.Test
@@ -89,6 +93,182 @@ class MiuixOffOnScreenshotTest {
     }
 
     @Test
+    fun captureWeeklyIncomeWithMiuixOffAndOn() {
+        var miuixEnabled by mutableStateOf(false)
+        val settings = UserSettings(
+            onboardingComplete = true,
+            incomeMode = IncomeMode.WEEKLY,
+            weeklySalaryCents = 250_000,
+            weekStartsOn = DayOfWeek.MONDAY,
+            workdays = setOf(
+                DayOfWeek.MONDAY,
+                DayOfWeek.TUESDAY,
+                DayOfWeek.WEDNESDAY,
+                DayOfWeek.THURSDAY,
+                DayOfWeek.FRIDAY,
+            ),
+        )
+
+        setScreenContent {
+            key(miuixEnabled) {
+                IncomeSettingsScreen(
+                    settings = settings.copy(
+                        miuixExperimentalEnabled = miuixEnabled,
+                    ),
+                    today = LocalDate.of(2026, 11, 2),
+                    onBack = {},
+                    onSave = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("weekly_salary_input").performScrollTo()
+        capture("miuix-off-income-weekly.png")
+        composeRule.onNodeWithTag("weekly_planned_days").performScrollTo()
+        capture("miuix-off-income-weekly-preview.png")
+
+        composeRule.runOnIdle { miuixEnabled = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("weekly_salary_input").performScrollTo()
+        capture("miuix-on-income-weekly.png")
+        composeRule.onNodeWithTag("weekly_planned_days").performScrollTo()
+        capture("miuix-on-income-weekly-preview.png")
+    }
+
+    @Test
+    fun captureOvertimeModesWithMiuixOffAndOn() {
+        var miuixEnabled by mutableStateOf(false)
+        val settings = UserSettings(
+            onboardingComplete = true,
+            hourlyRateCents = 3_000,
+        )
+
+        composeRule.setContent {
+            WorkLedgerTheme {
+                key(miuixEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(SystemBackground),
+                    ) {
+                        IncomeSettingsScreen(
+                            settings = settings.copy(
+                                miuixExperimentalEnabled = miuixEnabled,
+                            ),
+                            today = LocalDate.of(2026, 11, 2),
+                            onBack = {},
+                            onSave = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("workday_multiplier_custom")
+            .performScrollTo()
+        capture("ledger-income-overtime-multiplier-off.png")
+        composeRule.onNodeWithTag("workday_multiplier_fixed_hourly_rate")
+            .performScrollTo()
+            .performTextInput("25")
+        composeRule.onNodeWithTag("workday_multiplier_fixed_rate_summary")
+            .performScrollTo()
+        capture("ledger-income-overtime-fixed-off.png")
+
+        composeRule.runOnIdle { miuixEnabled = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("workday_multiplier_custom")
+            .performScrollTo()
+        capture("ledger-income-overtime-multiplier-on.png")
+        composeRule.onNodeWithTag("workday_multiplier_fixed_hourly_rate")
+            .performScrollTo()
+            .performTextInput("25")
+        composeRule.onNodeWithTag("workday_multiplier_fixed_rate_summary")
+            .performScrollTo()
+        capture("ledger-income-overtime-fixed-on.png")
+    }
+
+    @Test
+    fun captureHolidayPaySectionWithMiuixOffAndOn() {
+        var miuixEnabled by mutableStateOf(false)
+        val settings = UserSettings(
+            onboardingComplete = true,
+            hourlyRateCents = 3_000,
+            holidayPay = HolidayPaySettings(
+                enabled = true,
+                multiplierBp = 300,
+                dates = setOf(
+                    LocalDate.of(2026, 10, 1),
+                    LocalDate.of(2026, 10, 2),
+                ),
+            ),
+        )
+
+        setScreenContent {
+            key(miuixEnabled) {
+                IncomeSettingsScreen(
+                    settings = settings.copy(
+                        miuixExperimentalEnabled = miuixEnabled,
+                    ),
+                    today = LocalDate.of(2026, 11, 2),
+                    onBack = {},
+                    onSave = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("holiday_pay_enabled_row")
+            .performScrollTo()
+        capture("miuix-off-holiday-pay.png")
+
+        composeRule.runOnIdle { miuixEnabled = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("holiday_pay_enabled_row")
+            .performScrollTo()
+        capture("miuix-on-holiday-pay.png")
+    }
+
+    @Test
+    fun captureHolidayDatePickerWithMiuixOffAndOn() {
+        var miuixEnabled by mutableStateOf(false)
+        val settings = UserSettings(
+            onboardingComplete = true,
+            hourlyRateCents = 3_000,
+            holidayPay = HolidayPaySettings(
+                enabled = true,
+                multiplierBp = 300,
+                dates = setOf(
+                    LocalDate.of(2026, 10, 1),
+                    LocalDate.of(2026, 10, 2),
+                ),
+            ),
+        )
+
+        setScreenContent {
+            key(miuixEnabled) {
+                IncomeSettingsScreen(
+                    settings = settings.copy(
+                        miuixExperimentalEnabled = miuixEnabled,
+                    ),
+                    today = LocalDate.of(2026, 11, 2),
+                    onBack = {},
+                    onSave = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("holiday_pay_dates_row")
+            .performScrollTo()
+            .performClick()
+        captureLatestDialog("miuix-off-holiday-date-picker.png")
+        composeRule.onNodeWithTag("holiday_pay_date_cancel").performClick()
+
+        composeRule.runOnIdle { miuixEnabled = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("holiday_pay_dates_row")
+            .performScrollTo()
+            .performClick()
+        captureLatestDialog("miuix-on-holiday-date-picker.png")
+    }
+
+    @Test
     fun captureSettingsCenterWithMiuixOffAndOn() {
         var miuixEnabled by mutableStateOf(false)
         setScreenContent {
@@ -97,6 +277,8 @@ class MiuixOffOnScreenshotTest {
                     settings = UserSettings(
                         onboardingComplete = true,
                         reduceMotion = true,
+                        recordTemplatesEnabled = true,
+                        shiftTemplateApplyEnabled = true,
                     ).copy(miuixExperimentalEnabled = miuixEnabled),
                     appLockEnabled = false,
                     refreshRateLabel = "自动选择设备最高刷新率",
@@ -119,6 +301,10 @@ class MiuixOffOnScreenshotTest {
             }
         }
         capture("miuix-off-settings-center.png")
+
+        composeRule.onNodeWithTag("settings_record_templates_enabled")
+            .performScrollTo()
+        capture("ledger-quick-entry-settings.png")
 
         composeRule.runOnIdle { miuixEnabled = true }
         composeRule.waitForIdle()
@@ -146,6 +332,7 @@ class MiuixOffOnScreenshotTest {
                     widgetSnapshot = snapshot,
                     notificationsEnabled = true,
                     onRequestNotifications = {},
+                    onSendTestNotification = {},
                     onBack = {},
                     onSave = {},
                 )

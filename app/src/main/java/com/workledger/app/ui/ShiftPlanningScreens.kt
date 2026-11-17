@@ -86,6 +86,7 @@ import com.workledger.app.ui.theme.IosRedSoft
 import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTeal
+import com.workledger.app.ui.theme.IosTealSoft
 import com.workledger.app.ui.theme.IosTertiaryLabel
 import com.workledger.app.ui.theme.WorkLedgerTokens
 import java.time.DayOfWeek
@@ -106,7 +107,7 @@ fun ShiftColorKey.palette(): ShiftPalette = when (this) {
     ShiftColorKey.INDIGO -> ShiftPalette(IosIndigo, IosIndigoSoft)
     ShiftColorKey.ORANGE -> ShiftPalette(IosOrange, IosOrangeSoft)
     ShiftColorKey.RED -> ShiftPalette(IosRed, IosRedSoft)
-    ShiftColorKey.TEAL -> ShiftPalette(IosTeal, Color(0xFFE5F7FA))
+    ShiftColorKey.TEAL -> ShiftPalette(IosTeal, IosTealSoft)
 }
 
 fun ShiftColorKey.chineseLabel(): String = when (this) {
@@ -386,7 +387,7 @@ fun ShiftTemplateEditorScreen(
                         .testTag("template_name_input"),
                     singleLine = true,
                     label = { Text("班次名称") },
-                    placeholder = { Text("例如 早班、A 班、行政班") },
+                    placeholder = { Text("早班、A 班、行政班") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     shape = RoundedCornerShape(12.dp),
                     colors = templateTextFieldColors(),
@@ -400,7 +401,7 @@ fun ShiftTemplateEditorScreen(
                         .testTag("template_short_label_input"),
                     singleLine = true,
                     label = { Text("日历简称") },
-                    placeholder = { Text("建议 1–2 个字，例如 早、A") },
+                    placeholder = { Text("建议 1–2 个字，如 早、A") },
                     supportingText = {
                         Text(
                             text = "${shortLabel.length}/4",
@@ -457,7 +458,7 @@ fun ShiftTemplateEditorScreen(
                                 Box(
                                     modifier = Modifier
                                         .size(7.dp)
-                                        .background(Color.White, CircleShape),
+                                        .background(ElevatedBackground, CircleShape),
                                 )
                             }
                         }
@@ -1862,7 +1863,7 @@ private fun CalendarOverrideEditor(
                 .fillMaxWidth()
                 .testTag("override_note_field"),
             label = { Text(text = "备注（可选）") },
-            placeholder = { Text(text = "例如：司庆放假、月底补班") },
+            placeholder = { Text(text = "司庆放假、月底补班") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             shape = RoundedCornerShape(14.dp),
@@ -2351,7 +2352,7 @@ internal fun LedgerCalendarDatePickerDialog(
                 .padding(horizontal = 18.dp)
                 .testTag(testTag),
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xFFF9F9F9),
+            color = ElevatedBackground,
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(

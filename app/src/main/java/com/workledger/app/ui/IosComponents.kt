@@ -82,6 +82,7 @@ import com.workledger.app.ui.theme.IosBlueSoft
 import com.workledger.app.ui.theme.IosFill
 import com.workledger.app.ui.theme.IosFillSecondary
 import com.workledger.app.ui.theme.IosLabel
+import com.workledger.app.ui.theme.IosRed
 import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
@@ -708,7 +709,7 @@ fun IosAlertDialog(
                 .fillMaxWidth()
                 .testTag("ledger_alert_dialog"),
             shape = RoundedCornerShape(if (miuix) 24.dp else 18.dp),
-            color = if (miuix) Color.White else Color(0xFFF9F9F9),
+            color = ElevatedBackground,
             contentColor = IosLabel,
             shadowElevation = 24.dp,
         ) {
@@ -777,7 +778,7 @@ fun IosAlertDialog(
                         Text(
                             text = confirmLabel,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (destructive) Color(0xFFFF3B30) else IosBlue,
+                            color = if (destructive) IosRed else IosBlue,
                         )
                     }
                 }

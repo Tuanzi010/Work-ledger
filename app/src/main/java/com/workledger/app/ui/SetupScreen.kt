@@ -1,6 +1,7 @@
 package com.workledger.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,11 +40,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.workledger.app.R
 import com.workledger.app.domain.DayEditorPresentation
+import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.ShiftType
 import com.workledger.app.domain.WorkLedgerMath
 import com.workledger.app.ui.theme.ElevatedBackground
@@ -60,7 +69,20 @@ import java.time.DayOfWeek
 
 @Composable
 fun SetupScreen(
-    onComplete: (Int, Set<DayOfWeek>, ShiftType, DayEditorPresentation) -> Unit,
+    dynamicColorEnabled: Boolean,
+    onDynamicColorEnabledChange: (Boolean) -> Unit,
+    onComplete: (
+        Int,
+        Set<DayOfWeek>,
+        ShiftType,
+        DayEditorPresentation,
+        IncomeMode,
+        Int,
+        Int,
+        Int,
+        DayOfWeek,
+        Boolean,
+    ) -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
     var step by rememberSaveable { mutableIntStateOf(0) }
@@ -69,6 +91,13 @@ fun SetupScreen(
     var shiftName by rememberSaveable { mutableStateOf(ShiftType.DAY.name) }
     var presentationName by rememberSaveable {
         mutableStateOf(DayEditorPresentation.HALF.name)
+    }
+    var incomeModeName by rememberSaveable { mutableStateOf(IncomeMode.HOURLY.name) }
+    var hourlyRateText by rememberSaveable { mutableStateOf("") }
+    var monthlySalaryText by rememberSaveable { mutableStateOf("") }
+    var weeklySalaryText by rememberSaveable { mutableStateOf("") }
+    var weekStartsOnName by rememberSaveable {
+        mutableStateOf(DayOfWeek.MONDAY.name)
     }
     val selectedWorkdays = workdayValues
         .split(',')
@@ -79,9 +108,35 @@ fun SetupScreen(
     val selectedPresentation = DayEditorPresentation.entries
         .firstOrNull { it.name == presentationName }
         ?: DayEditorPresentation.HALF
+    val selectedIncomeMode = IncomeMode.entries
+        .firstOrNull { it.name == incomeModeName }
+        ?: IncomeMode.HOURLY
+    val selectedWeekStartsOn = DayOfWeek.entries
+        .firstOrNull { it.name == weekStartsOnName }
+        ?: DayOfWeek.MONDAY
+    val parsedHourlyRateCents = WorkLedgerMath.parseMoneyToCents(
+        hourlyRateText,
+        WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
+    )
+    val parsedMonthlySalaryCents = WorkLedgerMath.parseMoneyToCents(
+        monthlySalaryText,
+        WorkLedgerMath.MAX_MONEY_CENTS,
+    )
+    val parsedWeeklySalaryCents = WorkLedgerMath.parseMoneyToCents(
+        weeklySalaryText,
+        WorkLedgerMath.MAX_MONEY_CENTS,
+    )
+    val incomeAmountValid = when (selectedIncomeMode) {
+        IncomeMode.HOURLY ->
+            hourlyRateText.isBlank() || parsedHourlyRateCents != null
+        IncomeMode.MONTHLY ->
+            monthlySalaryText.isBlank() || parsedMonthlySalaryCents != null
+        IncomeMode.WEEKLY ->
+            weeklySalaryText.isBlank() || parsedWeeklySalaryCents != null
+    }
 
     BackHandler(enabled = step > 0) {
-        step = 0
+        step = (step - 1).coerceAtLeast(0)
     }
 
     Box(
@@ -142,16 +197,18 @@ fun SetupScreen(
                 },
                 label = "setup-step",
             ) { currentStep ->
-                if (currentStep == 0) {
-                    FirstSetupStep(
+                when (currentStep) {
+                    0 -> FirstSetupStep(
                         standardMinutes = standardMinutes,
                         onStandardMinutesChange = { standardMinutes = it },
                         selectedPresentation = selectedPresentation,
                         onPresentationChange = { presentationName = it.name },
+                        dynamicColorEnabled = dynamicColorEnabled,
+                        onDynamicColorEnabledChange = onDynamicColorEnabledChange,
                         onNext = { step = 1 },
                     )
-                } else {
-                    SecondSetupStep(
+
+                    1 -> SecondSetupStep(
                         selectedWorkdays = selectedWorkdays,
                         selectedShift = selectedShift,
                         onToggleWorkday = { day ->
@@ -165,12 +222,54 @@ fun SetupScreen(
                         },
                         onShiftChange = { shiftName = it.name },
                         onBack = { step = 0 },
+                        onNext = { step = 2 },
+                    )
+
+                    else -> ThirdSetupStep(
+                        selectedIncomeMode = selectedIncomeMode,
+                        hourlyRateText = hourlyRateText,
+                        monthlySalaryText = monthlySalaryText,
+                        weeklySalaryText = weeklySalaryText,
+                        weekStartsOn = selectedWeekStartsOn,
+                        hourlyRateValid =
+                            hourlyRateText.isBlank() || parsedHourlyRateCents != null,
+                        monthlySalaryValid =
+                            monthlySalaryText.isBlank() || parsedMonthlySalaryCents != null,
+                        weeklySalaryValid =
+                            weeklySalaryText.isBlank() || parsedWeeklySalaryCents != null,
+                        amountValid = incomeAmountValid,
+                        onIncomeModeChange = { incomeModeName = it.name },
+                        onHourlyRateChange = { hourlyRateText = it.take(9) },
+                        onMonthlySalaryChange = { monthlySalaryText = it.take(12) },
+                        onWeeklySalaryChange = { weeklySalaryText = it.take(12) },
+                        onWeekStartsOnChange = { weekStartsOnName = it.name },
+                        onBack = { step = 1 },
+                        onSkip = {
+                            onComplete(
+                                standardMinutes,
+                                selectedWorkdays,
+                                selectedShift,
+                                selectedPresentation,
+                                selectedIncomeMode,
+                                0,
+                                0,
+                                0,
+                                selectedWeekStartsOn,
+                                dynamicColorEnabled,
+                            )
+                        },
                         onComplete = {
                             onComplete(
                                 standardMinutes,
                                 selectedWorkdays,
                                 selectedShift,
                                 selectedPresentation,
+                                selectedIncomeMode,
+                                parsedHourlyRateCents ?: 0,
+                                parsedMonthlySalaryCents ?: 0,
+                                parsedWeeklySalaryCents ?: 0,
+                                selectedWeekStartsOn,
+                                dynamicColorEnabled,
                             )
                         },
                     )
@@ -187,19 +286,15 @@ private fun SetupNavigation(step: Int) {
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
+        Image(
+            painter = painterResource(R.drawable.app_icon_art),
+            contentDescription = null,
             modifier = Modifier
                 .size(30.dp)
                 .clip(RoundedCornerShape(9.dp))
-                .background(IosBlue),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "工",
-                style = MaterialTheme.typography.labelLarge,
-                color = ElevatedBackground,
-            )
-        }
+                .testTag("setup_app_icon"),
+            contentScale = ContentScale.Crop,
+        )
         Spacer(Modifier.width(9.dp))
         Text(
             text = "记一笔",
@@ -208,7 +303,7 @@ private fun SetupNavigation(step: Int) {
             color = IosLabel,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            repeat(2) { index ->
+            repeat(3) { index ->
                 Box(
                     modifier = Modifier
                         .width(28.dp)
@@ -229,6 +324,8 @@ private fun FirstSetupStep(
     onStandardMinutesChange: (Int) -> Unit,
     selectedPresentation: DayEditorPresentation,
     onPresentationChange: (DayEditorPresentation) -> Unit,
+    dynamicColorEnabled: Boolean,
+    onDynamicColorEnabledChange: (Boolean) -> Unit,
     onNext: () -> Unit,
 ) {
     Column {
@@ -310,6 +407,44 @@ private fun FirstSetupStep(
         }
 
         Spacer(Modifier.height(24.dp))
+        IosSectionHeader(text = "外观")
+        IosGroup {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        role = Role.Switch,
+                        onClick = {
+                            onDynamicColorEnabledChange(!dynamicColorEnabled)
+                        },
+                    )
+                    .testTag("setup_dynamic_color")
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "莫奈动态取色",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = IosLabel,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "跟随系统壁纸取色，Android 12 及以上可用",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IosSecondaryLabel,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                LedgerSwitch(
+                    checked = dynamicColorEnabled,
+                    onCheckedChange = null,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
         IosPrimaryButton(
             label = "下一步",
             onClick = onNext,
@@ -332,7 +467,7 @@ private fun SecondSetupStep(
     onToggleWorkday: (DayOfWeek) -> Unit,
     onShiftChange: (ShiftType) -> Unit,
     onBack: () -> Unit,
-    onComplete: () -> Unit,
+    onNext: () -> Unit,
 ) {
     val weekdays = listOf(
         DayOfWeek.MONDAY to "一",
@@ -420,8 +555,8 @@ private fun SecondSetupStep(
 
         Spacer(Modifier.height(24.dp))
         IosPrimaryButton(
-            label = "开始记账",
-            onClick = onComplete,
+            label = "下一步",
+            onClick = onNext,
             enabled = selectedWorkdays.isNotEmpty(),
         )
         Spacer(Modifier.height(2.dp))
@@ -439,6 +574,213 @@ private fun SecondSetupStep(
 }
 
 @Composable
+private fun ThirdSetupStep(
+    selectedIncomeMode: IncomeMode,
+    hourlyRateText: String,
+    monthlySalaryText: String,
+    weeklySalaryText: String,
+    weekStartsOn: DayOfWeek,
+    hourlyRateValid: Boolean,
+    monthlySalaryValid: Boolean,
+    weeklySalaryValid: Boolean,
+    amountValid: Boolean,
+    onIncomeModeChange: (IncomeMode) -> Unit,
+    onHourlyRateChange: (String) -> Unit,
+    onMonthlySalaryChange: (String) -> Unit,
+    onWeeklySalaryChange: (String) -> Unit,
+    onWeekStartsOnChange: (DayOfWeek) -> Unit,
+    onBack: () -> Unit,
+    onSkip: () -> Unit,
+    onComplete: () -> Unit,
+) {
+    Column(modifier = Modifier.testTag("setup_income_step")) {
+        SetupEyebrow("收入设置（可选）")
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "把工资，\n也算得明白",
+            style = MaterialTheme.typography.displaySmall,
+            color = IosLabel,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "可设时薪、月薪或周薪，也可以稍后补充",
+            style = MaterialTheme.typography.bodyLarge,
+            color = IosSecondaryLabel,
+        )
+
+        Spacer(Modifier.height(26.dp))
+        IosSectionHeader(text = "收入方式", trailing = "之后可修改")
+        IosGroup {
+            Column(modifier = Modifier.padding(WorkLedgerTokens.CardPadding)) {
+                IosSegmentedControl(
+                    options = IncomeMode.entries.toList(),
+                    selected = selectedIncomeMode,
+                    label = IncomeMode::label,
+                    onSelect = onIncomeModeChange,
+                    optionTag = { mode -> "setup_income_mode_${mode.name}" },
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = when (selectedIncomeMode) {
+                        IncomeMode.HOURLY -> "按时薪估算每笔工时收入"
+                        IncomeMode.MONTHLY -> "按月薪折算计划工作日收入"
+                        IncomeMode.WEEKLY -> "按每 7 天结算，周薪独立保存"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                )
+            }
+            IosDivider(startPadding = 16.dp)
+            Column(modifier = Modifier.padding(WorkLedgerTokens.CardPadding)) {
+                when (selectedIncomeMode) {
+                    IncomeMode.HOURLY -> LedgerTextField(
+                        value = hourlyRateText,
+                        onValueChange = onHourlyRateChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_hourly_rate"),
+                        label = "每小时收入",
+                        placeholder = "30",
+                        prefixText = "¥",
+                        suffixText = "/ 小时",
+                        supportingText = if (!hourlyRateValid) {
+                            "请输入有效金额"
+                        } else {
+                            "留空表示暂不开启收入估算"
+                        },
+                        isError = !hourlyRateValid,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done,
+                        ),
+                    )
+
+                    IncomeMode.MONTHLY -> LedgerTextField(
+                        value = monthlySalaryText,
+                        onValueChange = onMonthlySalaryChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_monthly_salary"),
+                        label = "税前月薪",
+                        placeholder = "8000",
+                        prefixText = "¥",
+                        suffixText = "/ 月",
+                        supportingText = if (!monthlySalaryValid) {
+                            "请输入有效金额"
+                        } else {
+                            "留空表示稍后再设置"
+                        },
+                        isError = !monthlySalaryValid,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done,
+                        ),
+                    )
+
+                    IncomeMode.WEEKLY -> Column {
+                        LedgerTextField(
+                            value = weeklySalaryText,
+                            onValueChange = onWeeklySalaryChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("setup_weekly_salary"),
+                            label = "税前周薪",
+                            placeholder = "2000",
+                            prefixText = "¥",
+                            suffixText = "/ 周",
+                            supportingText = if (!weeklySalaryValid) {
+                                "请输入有效金额"
+                            } else {
+                                "每 7 天结算一次"
+                            },
+                            isError = !weeklySalaryValid,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done,
+                            ),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "每周起始日",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = IosSecondaryLabel,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            setupWeekdayOptions.forEach { (day, label) ->
+                                IosChoiceChip(
+                                    label = label,
+                                    selected = day == weekStartsOn,
+                                    onClick = { onWeekStartsOnChange(day) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp),
+                                    testTag = "setup_week_start_${day.value}",
+                                    role = Role.RadioButton,
+                                    onClickLabel = "从星期${label}开始",
+                                    shape = RoundedCornerShape(10.dp),
+                                    minHeight = 0.dp,
+                                    horizontalPadding = 0.dp,
+                                    verticalPadding = 0.dp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        IosGroup {
+            Text(
+                text = "仅保存在本机，不上传、不联网",
+                modifier = Modifier.padding(
+                    horizontal = WorkLedgerTokens.CardPadding,
+                    vertical = 14.dp,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+        IosPrimaryButton(
+            label = "开始记账",
+            onClick = onComplete,
+            modifier = Modifier.testTag("setup_income_continue"),
+            enabled = amountValid,
+        )
+        TextButton(
+            onClick = onSkip,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .testTag("setup_income_skip"),
+        ) {
+            Text(
+                text = "收入稍后再设，直接开始",
+                style = MaterialTheme.typography.labelMedium,
+                color = IosBlue,
+            )
+        }
+        TextButton(
+            onClick = onBack,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .testTag("setup_income_back"),
+        ) {
+            Text(
+                text = "返回上一步",
+                style = MaterialTheme.typography.labelMedium,
+                color = IosSecondaryLabel,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SetupEyebrow(text: String) {
     Text(
         text = text,
@@ -446,3 +788,13 @@ private fun SetupEyebrow(text: String) {
         color = IosBlue,
     )
 }
+
+private val setupWeekdayOptions = listOf(
+    DayOfWeek.MONDAY to "一",
+    DayOfWeek.TUESDAY to "二",
+    DayOfWeek.WEDNESDAY to "三",
+    DayOfWeek.THURSDAY to "四",
+    DayOfWeek.FRIDAY to "五",
+    DayOfWeek.SATURDAY to "六",
+    DayOfWeek.SUNDAY to "日",
+)

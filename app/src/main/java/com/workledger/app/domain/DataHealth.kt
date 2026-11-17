@@ -62,6 +62,7 @@ object DataHealthAnalyzer {
         adjustments: List<IncomeAdjustment> = emptyList(),
         today: LocalDate,
         profileCount: Int? = null,
+        backupHealth: BackupHealth? = null,
     ): DataHealthReport {
         val issues = mutableListOf<DataHealthIssue>()
 
@@ -155,7 +156,13 @@ object DataHealthAnalyzer {
         }
 
         val anchor = settings.backupReminderAnchorEpochDay
-        if (settings.backupReminderEnabled && anchor != null) {
+        val automaticBackupIsHealthy =
+            backupHealth?.state == BackupHealthState.HEALTHY
+        if (
+            settings.backupReminderEnabled &&
+            anchor != null &&
+            !automaticBackupIsHealthy
+        ) {
             val days = ChronoUnit.DAYS.between(LocalDate.ofEpochDay(anchor), today)
             if (days >= settings.backupReminderIntervalDays) {
                 issues += DataHealthIssue(

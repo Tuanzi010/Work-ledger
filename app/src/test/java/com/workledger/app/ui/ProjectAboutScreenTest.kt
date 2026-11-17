@@ -2,8 +2,10 @@ package com.workledger.app.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.platform.LocalUriHandler
@@ -93,5 +95,16 @@ class ProjectAboutScreenTest {
         assertEquals(ProjectAbout.REPOSITORY_URL, openedUrl)
         assertTrue(ProjectAbout.REPOSITORY_URL.startsWith("https://github.com/"))
         assertTrue(ProjectAbout.REPOSITORY_URL.endsWith("/Work-ledger"))
+    }
+
+    @Test
+    fun buildIdentityShowsOnlyTheVersionWithoutBuildMetadata() {
+        setContent()
+
+        composeRule.onNodeWithTag("project_build_identity")
+            .assertIsDisplayed()
+            .assertTextEquals(BuildIdentity.versionLabel)
+        composeRule.onNodeWithText("复制").assertDoesNotExist()
+        composeRule.onNodeWithText(BuildIdentity.detail).assertDoesNotExist()
     }
 }

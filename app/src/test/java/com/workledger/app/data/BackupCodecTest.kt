@@ -5,18 +5,31 @@ import com.workledger.app.domain.DefaultShiftTemplates
 import com.workledger.app.domain.CalendarOverride
 import com.workledger.app.domain.CalendarOverrideType
 import com.workledger.app.domain.ChinaHoliday
+import com.workledger.app.domain.CloseoutCheckItem
+import com.workledger.app.domain.CloseoutStatus
+import com.workledger.app.domain.CycleCloseout
+import com.workledger.app.domain.CustomIncomeCadence
+import com.workledger.app.domain.CustomIncomeRule
 import com.workledger.app.domain.DayEditorPresentation
+import com.workledger.app.domain.GoalPeriodMode
 import com.workledger.app.domain.HolidaySource
+import com.workledger.app.domain.HolidayPaySettings
 import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.IncomeAdjustment
 import com.workledger.app.domain.IncomeAdjustmentType
 import com.workledger.app.domain.LeavePortion
 import com.workledger.app.domain.LeaveType
 import com.workledger.app.domain.LiquidGlassIntensity
+import com.workledger.app.domain.PayrollSettlement
+import com.workledger.app.domain.PayrollSettlementLine
+import com.workledger.app.domain.PayrollSettlementLineCategory
+import com.workledger.app.domain.PendingSeverity
+import com.workledger.app.domain.RecordTemplate
 import com.workledger.app.domain.ShiftColorKey
 import com.workledger.app.domain.ShiftTemplate
 import com.workledger.app.domain.ShiftType
 import com.workledger.app.domain.SurfaceOpacity
+import com.workledger.app.domain.ThemeMode
 import com.workledger.app.domain.TimeEntryMode
 import com.workledger.app.domain.UserSettings
 import com.workledger.app.domain.WorkDay
@@ -37,6 +50,177 @@ import java.time.LocalDate
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class BackupCodecTest {
+    @Test
+    fun weeklyPaySettingsRoundTripInFullAndSettingsOnlyBackups() {
+        val base = sampleBackup()
+        val settings = base.settings.copy(
+            incomeMode = IncomeMode.WEEKLY,
+            hourlyRateCents = 3_000,
+            monthlySalaryCents = 500_000,
+            weeklySalaryCents = 200_000,
+            weekStartsOn = DayOfWeek.SUNDAY,
+        )
+
+        val full = BackupCodec.decode(
+            BackupCodec.encode(base.copy(settings = settings)),
+        )
+        val settingsOnly = BackupCodec.decode(
+            BackupCodec.encode(
+                base.copy(
+                    settings = settings,
+                    backupScope = BackupScope.SETTINGS_ONLY,
+                ),
+            ),
+        )
+
+        assertEquals(IncomeMode.WEEKLY, full.settings.incomeMode)
+        assertEquals(200_000, full.settings.weeklySalaryCents)
+        assertEquals(DayOfWeek.SUNDAY, full.settings.weekStartsOn)
+        assertEquals(3_000, full.settings.hourlyRateCents)
+        assertEquals(500_000, full.settings.monthlySalaryCents)
+        assertEquals(IncomeMode.WEEKLY, settingsOnly.settings.incomeMode)
+        assertEquals(200_000, settingsOnly.settings.weeklySalaryCents)
+        assertEquals(DayOfWeek.SUNDAY, settingsOnly.settings.weekStartsOn)
+    }
+
+    @Test
+    fun encryptedWeeklyPayBackupRoundTripsThroughAesContainer() {
+        val backup = sampleBackup().copy(
+            settings = sampleBackup().settings.copy(
+                incomeMode = IncomeMode.WEEKLY,
+                weeklySalaryCents = 321_000,
+                weekStartsOn = DayOfWeek.SUNDAY,
+            ),
+        )
+        val passphrase = "weekly backup pass"
+        val encrypted = EncryptedBackupCodec.encrypt(
+            plaintext = BackupCodec.encode(backup),
+            password = passphrase,
+        )
+
+        val decoded = BackupCodec.decode(
+            EncryptedBackupCodec.decrypt(encrypted, passphrase),
+        )
+
+        assertEquals(IncomeMode.WEEKLY, decoded.settings.incomeMode)
+        assertEquals(321_000, decoded.settings.weeklySalaryCents)
+        assertEquals(DayOfWeek.SUNDAY, decoded.settings.weekStartsOn)
+    }
+
+    @Test
+    fun legacyCloseoutJsonWithoutIncomeModeRestoresAsUnknownMode() {
+        val closeout = CycleCloseout(
+            profileId = "default",
+            cycleStart = LocalDate.of(2026, 10, 26),
+            cycleEnd = LocalDate.of(2026, 11, 1),
+            version = 1,
+            expectedPayCents = 500_00,
+            actualPayCents = null,
+            paidDate = null,
+            lines = listOf(
+                PayrollSettlementLine(
+                    label = "周薪",
+                    amountCents = 500_00,
+                    category = PayrollSettlementLineCategory.REGULAR,
+                ),
+            ),
+            fingerprint = "weekly-fingerprint",
+            engineVersion = 1,
+            status = CloseoutStatus.CLOSED,
+            closedAt = 1_000L,
+            incomeMode = IncomeMode.WEEKLY,
+        )
+        val json = JSONObject(
+            BackupCodec.encode(sampleBackup().copy(closeouts = listOf(closeout))),
+        )
+        json.getJSONArray("closeouts").getJSONObject(0).remove("incomeMode")
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertTrue(decoded.closeouts.isNotEmpty())
+        assertEquals(null, decoded.closeouts.single().incomeMode)
+        assertEquals(closeout.expectedPayCents, decoded.closeouts.single().expectedPayCents)
+    }
+
+    @Test
+    fun schemaEightWithoutWeeklyPayFieldsDefaultsToOffAndMonday() {
+        val root = JSONObject(BackupCodec.encode(sampleBackup()))
+            .put("schemaVersion", 8)
+        root.getJSONObject("settings").apply {
+            remove("weeklySalaryCents")
+            remove("weekStartsOn")
+        }
+
+        val decoded = BackupCodec.decode(root.toString())
+
+        assertEquals(0, decoded.settings.weeklySalaryCents)
+        assertEquals(DayOfWeek.MONDAY, decoded.settings.weekStartsOn)
+    }
+
+    @Test
+    fun goalPeriodModeRoundTripsInFullAndSettingsOnlyBackups() {
+        val base = sampleBackup()
+        val settings = base.settings.copy(goalPeriodMode = GoalPeriodMode.PAY_CYCLE)
+
+        val full = BackupCodec.decode(
+            BackupCodec.encode(base.copy(settings = settings)),
+        )
+        val settingsOnly = BackupCodec.decode(
+            BackupCodec.encode(
+                base.copy(
+                    settings = settings,
+                    backupScope = BackupScope.SETTINGS_ONLY,
+                ),
+            ),
+        )
+
+        assertEquals(GoalPeriodMode.PAY_CYCLE, full.settings.goalPeriodMode)
+        assertEquals(GoalPeriodMode.PAY_CYCLE, settingsOnly.settings.goalPeriodMode)
+    }
+
+    @Test
+    fun olderBackupWithoutGoalPeriodModeDefaultsToNaturalMonth() {
+        val root = JSONObject(BackupCodec.encode(sampleBackup()))
+        root.getJSONObject("settings").remove("goalPeriodMode")
+
+        val decoded = BackupCodec.decode(root.toString())
+
+        assertEquals(GoalPeriodMode.NATURAL_MONTH, decoded.settings.goalPeriodMode)
+    }
+
+    @Test
+    fun roundTrip_preservesHolidayPaySelection() {
+        val base = sampleBackup()
+        val holidayPay = HolidayPaySettings(
+            enabled = true,
+            multiplierBp = 350,
+            dates = setOf(
+                LocalDate.of(2026, 10, 1),
+                LocalDate.of(2026, 10, 2),
+            ),
+        )
+
+        val decoded = BackupCodec.decode(
+            BackupCodec.encode(
+                base.copy(settings = base.settings.copy(holidayPay = holidayPay)),
+            ),
+        )
+
+        assertEquals(holidayPay, decoded.settings.holidayPay)
+        assertEquals(BackupCodec.SCHEMA_VERSION, decoded.schemaVersion)
+    }
+
+    @Test
+    fun schemaSevenWithoutHolidayPay_defaultsToDisabled() {
+        val root = JSONObject(BackupCodec.encode(sampleBackup()))
+            .put("schemaVersion", 7)
+        root.getJSONObject("settings").remove("holidayPay")
+
+        val decoded = BackupCodec.decode(root.toString())
+
+        assertEquals(HolidayPaySettings(), decoded.settings.holidayPay)
+    }
+
     @Test
     fun roundTrip_preservesMultipleWorkProfilesAndActiveProfile() {
         val base = sampleBackup()
@@ -113,6 +297,22 @@ class BackupCodecTest {
     }
 
     @Test
+    fun olderSettingsWithoutCustomIncomeRulesLoadAsEmpty() {
+        val root = JSONObject(BackupCodec.encode(sampleBackup()))
+        root.getJSONObject("settings").apply {
+            remove("customIncomeRules")
+            remove("workdayOvertimeHourlyRateCents")
+            remove("offdayOvertimeHourlyRateCents")
+        }
+
+        val decoded = BackupCodec.decode(root.toString())
+
+        assertTrue(decoded.settings.customIncomeRules.isEmpty())
+        assertEquals(0, decoded.settings.workdayOvertimeHourlyRateCents)
+        assertEquals(0, decoded.settings.offdayOvertimeHourlyRateCents)
+    }
+
+    @Test
     fun roundTrip_preservesRecordsTemplatesAndEverySetting() {
         val backup = sampleBackup()
 
@@ -130,9 +330,103 @@ class BackupCodecTest {
     }
 
     @Test
+    fun schemaSevenRoundTrip_preservesCloseoutVersionsAndSourceHashes() {
+        val closeout = CycleCloseout(
+            profileId = "default",
+            cycleStart = LocalDate.of(2026, 10, 1),
+            cycleEnd = LocalDate.of(2026, 10, 31),
+            version = 2,
+            expectedPayCents = 500_00,
+            actualPayCents = 480_00,
+            paidDate = LocalDate.of(2026, 11, 2),
+            note = "已到账",
+            lines = listOf(
+                PayrollSettlementLine(
+                    label = "正常收入",
+                    amountCents = 500_00,
+                    detail = "80 小时",
+                    category = PayrollSettlementLineCategory.REGULAR,
+                ),
+            ),
+            checkItems = listOf(
+                CloseoutCheckItem(
+                    id = "records-complete",
+                    severity = PendingSeverity.WARNING,
+                    title = "确认缺记",
+                    detail = "有 1 天没有记录",
+                    resolved = false,
+                ),
+            ),
+            sourceRecordHashes = mapOf(
+                LocalDate.of(2026, 10, 1) to "record-hash",
+            ),
+            sourceSettingsHash = "settings-hash",
+            sourceAdjustmentsHash = "adjustments-hash",
+            fingerprint = "fingerprint",
+            engineVersion = 1,
+            status = CloseoutStatus.CLOSED,
+            closedAt = 1_000L,
+        )
+        val backup = sampleBackup().copy(closeouts = listOf(closeout))
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertEquals(BackupCodec.SCHEMA_VERSION, decoded.schemaVersion)
+        assertEquals(listOf(closeout), decoded.closeouts)
+    }
+
+    @Test
+    fun schemaSevenCloseoutWithDeduction_usesSignedLineTotal() {
+        val closeout = CycleCloseout(
+            profileId = "default",
+            cycleStart = LocalDate.of(2026, 10, 1),
+            cycleEnd = LocalDate.of(2026, 10, 31),
+            version = 1,
+            expectedPayCents = 480_00,
+            actualPayCents = null,
+            paidDate = null,
+            lines = listOf(
+                PayrollSettlementLine(
+                    label = "正常收入",
+                    amountCents = 500_00,
+                    category = PayrollSettlementLineCategory.REGULAR,
+                ),
+                PayrollSettlementLine(
+                    label = "缺勤扣款",
+                    amountCents = 20_00,
+                    category = PayrollSettlementLineCategory.DEDUCTION,
+                ),
+            ),
+            fingerprint = "fingerprint",
+            engineVersion = 1,
+            status = CloseoutStatus.CLOSED,
+            closedAt = 1_000L,
+        )
+        val backup = sampleBackup().copy(closeouts = listOf(closeout))
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertEquals(480_00L, decoded.closeouts.single().expectedPayCents)
+        assertEquals(closeout.lines, decoded.closeouts.single().lines)
+    }
+
+    @Test
+    fun schemaSixWithoutCloseouts_loadsWithAnEmptyList() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+            .put("schemaVersion", 6)
+        json.remove("closeouts")
+        json.remove("integrity")
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertTrue(decoded.closeouts.isEmpty())
+    }
+
+    @Test
     fun decode_versionOneWithoutCalendarSections_remainsCompatible() {
         val json = JSONObject(BackupCodec.encode(sampleBackup()))
             .put("schemaVersion", 1)
+        json.remove("integrity")
         json.remove("calendarOverrides")
         json.remove("holidayEntries")
         json.getJSONObject("settings").remove("dayEditorPresentation")
@@ -165,6 +459,7 @@ class BackupCodecTest {
     @Test
     fun decode_restoresMissingBuiltInTemplates() {
         val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        json.remove("integrity")
         val customOnly = JSONArray().put(
             JSONObject()
                 .put("id", "custom")
@@ -243,6 +538,7 @@ class BackupCodecTest {
     fun schemaFourBackupWithoutNewFields_importsWithSafeDefaults() {
         val json = JSONObject(BackupCodec.encode(sampleBackup()))
             .put("schemaVersion", 4)
+        json.remove("integrity")
         json.remove("incomeAdjustments")
         json.getJSONArray("records").getJSONObject(2).apply {
             remove("leaveType")
@@ -306,6 +602,29 @@ class BackupCodecTest {
         val decoded = BackupCodec.decode(json.toString())
 
         assertFalse(decoded.settings.reduceMotion)
+    }
+
+    @Test
+    fun roundTrip_preservesThemeMode() {
+        val backup = sampleBackup().copy(
+            settings = sampleBackup().settings.copy(
+                themeMode = ThemeMode.DARK,
+            ),
+        )
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertEquals(ThemeMode.DARK, decoded.settings.themeMode)
+    }
+
+    @Test
+    fun decode_backupWithoutThemeMode_defaultsToSystem() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        json.getJSONObject("settings").remove("themeMode")
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertEquals(ThemeMode.SYSTEM, decoded.settings.themeMode)
     }
 
     @Test
@@ -387,6 +706,35 @@ class BackupCodecTest {
     }
 
     @Test
+    fun roundTrip_preservesQuickEntryFeatureSwitches() {
+        val backup = sampleBackup().copy(
+            settings = sampleBackup().settings.copy(
+                recordTemplatesEnabled = true,
+                shiftTemplateApplyEnabled = true,
+            ),
+        )
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertTrue(decoded.settings.recordTemplatesEnabled)
+        assertTrue(decoded.settings.shiftTemplateApplyEnabled)
+    }
+
+    @Test
+    fun decode_backupWithoutQuickEntryFeatureSwitches_defaultsBothOff() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        json.getJSONObject("settings").apply {
+            remove("recordTemplatesEnabled")
+            remove("shiftTemplateApplyEnabled")
+        }
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertFalse(decoded.settings.recordTemplatesEnabled)
+        assertFalse(decoded.settings.shiftTemplateApplyEnabled)
+    }
+
+    @Test
     fun decode_legacyGlassOpacityBackupMigratesToBarBackgrounds() {
         val json = JSONObject(BackupCodec.encode(sampleBackup()))
         json.getJSONObject("settings").apply {
@@ -426,7 +774,7 @@ class BackupCodecTest {
 
         val decoded = BackupCodec.decode(BackupCodec.encode(backup))
 
-        assertEquals(6, decoded.schemaVersion)
+        assertEquals(BackupCodec.SCHEMA_VERSION, decoded.schemaVersion)
         assertEquals(BackupScope.SETTINGS_ONLY, decoded.backupScope)
         assertTrue(decoded.records.isEmpty())
     }
@@ -445,6 +793,124 @@ class BackupCodecTest {
         assertThrows(BackupFormatException::class.java) {
             BackupCodec.decode(json.toString())
         }
+    }
+
+    @Test
+    fun roundTripPreservesSettlementsTemplatesAndAutoBackupSettings() {
+        val settlement = PayrollSettlement(
+            cycleStart = LocalDate.of(2026, 10, 1),
+            cycleEnd = LocalDate.of(2026, 10, 31),
+            expectedPayCents = 880_000,
+            actualPayCents = 875_000,
+            paidDate = LocalDate.of(2026, 11, 5),
+            note = "银行到账",
+            settledAt = 1_234L,
+            lines = listOf(
+                PayrollSettlementLine(
+                    label = "基本工资",
+                    amountCents = 800_000,
+                    detail = "160小时",
+                    category = PayrollSettlementLineCategory.REGULAR,
+                ),
+                PayrollSettlementLine(
+                    label = "餐补",
+                    amountCents = 8_000,
+                    category = PayrollSettlementLineCategory.ALLOWANCE,
+                ),
+            ),
+        )
+        val recordTemplate = RecordTemplate(
+            id = "record-night",
+            name = "夜班常用",
+            enabled = false,
+            status = DayStatus.WORKING,
+            shift = ShiftType.NIGHT,
+            totalMinutes = 480,
+            startMinuteOfDay = 20 * 60,
+            endMinuteOfDay = 5 * 60,
+            breakMinutes = 60,
+            timeRoundingMinutes = 5,
+            overtimeMinutes = 60,
+            note = "门禁卡在前台",
+        )
+        val backup = sampleBackup().copy(
+            settings = sampleBackup().settings.copy(
+                payrollSettlements = listOf(settlement),
+                recordTemplates = listOf(recordTemplate),
+                autoBackupEnabled = true,
+                autoBackupDirectoryUri =
+                    "content://com.android.externalstorage.documents/tree/primary%3ABackups",
+                autoBackupIntervalDays = 3,
+                autoBackupRetentionCount = 14,
+                autoBackupLastSuccessEpochMillis = 10_000L,
+                autoBackupLastError = "",
+            ),
+        )
+
+        val decoded = BackupCodec.decode(BackupCodec.encode(backup))
+
+        assertEquals(
+            backup.settings.payrollSettlements,
+            decoded.settings.payrollSettlements,
+        )
+        assertEquals(
+            backup.settings.recordTemplates,
+            decoded.settings.recordTemplates,
+        )
+        assertEquals(true, decoded.settings.autoBackupEnabled)
+        assertEquals(3, decoded.settings.autoBackupIntervalDays)
+        assertEquals(14, decoded.settings.autoBackupRetentionCount)
+        assertEquals(10_000L, decoded.settings.autoBackupLastSuccessEpochMillis)
+    }
+
+    @Test
+    fun legacyRecordTemplateWithoutEnabledFieldDefaultsToEnabled() {
+        val backup = sampleBackup().copy(
+            settings = sampleBackup().settings.copy(
+                recordTemplates = listOf(
+                    RecordTemplate(
+                        id = "record-day",
+                        name = "工作日",
+                        totalMinutes = 480,
+                    ),
+                ),
+            ),
+        )
+        val json = JSONObject(BackupCodec.encode(backup))
+        json.getJSONObject("settings")
+            .getJSONArray("recordTemplates")
+            .getJSONObject(0)
+            .remove("enabled")
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertTrue(decoded.settings.recordTemplates.single().enabled)
+    }
+
+    @Test
+    fun olderBackupWithoutPlanningFieldsUsesSafeDefaults() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        json.getJSONObject("settings").apply {
+            remove("payrollSettlements")
+            remove("recordTemplates")
+            remove("autoBackupEnabled")
+            remove("autoBackupDirectoryUri")
+            remove("autoBackupIntervalDays")
+            remove("autoBackupRetentionCount")
+            remove("autoBackupLastSuccessEpochMillis")
+            remove("autoBackupLastError")
+        }
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertTrue(decoded.settings.payrollSettlements.isEmpty())
+        assertTrue(decoded.settings.recordTemplates.isEmpty())
+        assertFalse(decoded.settings.autoBackupEnabled)
+        assertEquals("", decoded.settings.autoBackupDirectoryUri)
+        assertEquals(7, decoded.settings.autoBackupIntervalDays)
+        assertEquals(7, decoded.settings.autoBackupRetentionCount)
+        assertEquals(null, decoded.settings.autoBackupLastSuccessEpochMillis)
+        assertEquals("", decoded.settings.autoBackupLastError)
     }
 
     private fun sampleBackup(): WorkLedgerBackup {
@@ -521,11 +987,22 @@ class BackupCodecTest {
                 monthlySalaryCents = 800_000,
                 workdayOvertimeMultiplierBp = 150,
                 offdayOvertimeMultiplierBp = 200,
+                workdayOvertimeHourlyRateCents = 2_500,
+                offdayOvertimeHourlyRateCents = 3_500,
                 fixedAllowanceCents = 30_000,
                 attendanceBonusCents = 20_000,
                 mealAllowanceCents = 1_500,
                 transportAllowanceCents = 1_000,
                 deductionCents = 5_000,
+                customIncomeRules = listOf(
+                    CustomIncomeRule(
+                        id = "night-allowance",
+                        name = "夜班补贴",
+                        type = IncomeAdjustmentType.ALLOWANCE,
+                        amountCents = 2_500,
+                        cadence = CustomIncomeCadence.WORKDAY,
+                    ),
+                ),
                 monthlyIncomeTargetCents = 900_000,
                 monthlyTargetMinutes = 160 * 60,
                 payCycleStartDay = 26,
@@ -606,5 +1083,30 @@ class BackupCodecTest {
         assertEquals(false, decoded.settings.backupReminderEnabled)
         assertEquals(30, decoded.settings.backupReminderIntervalDays)
         assertEquals(null, decoded.settings.backupReminderAnchorEpochDay)
+    }
+
+    @Test
+    fun roundTrip_writesAndVerifiesIntegrityCounts() {
+        val source = sampleBackup()
+        val encoded = JSONObject(BackupCodec.encode(source))
+        val integrity = encoded.getJSONObject("integrity")
+
+        assertEquals(source.records.size, integrity.getInt("records"))
+        assertEquals(source.shiftTemplates.size, integrity.getInt("templates"))
+        assertEquals(source.profiles.size, integrity.getInt("profiles"))
+
+        val decoded = BackupCodec.decode(encoded.toString())
+        assertTrue(decoded.integrity != null)
+        assertEquals(source.records.size, decoded.integrity?.recordCount)
+    }
+
+    @Test
+    fun decode_rejectsTamperedIntegrityCounts() {
+        val encoded = JSONObject(BackupCodec.encode(sampleBackup()))
+        encoded.getJSONObject("integrity").put("records", 99)
+
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(encoded.toString())
+        }
     }
 }

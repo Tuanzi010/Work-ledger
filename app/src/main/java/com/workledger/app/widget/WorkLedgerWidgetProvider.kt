@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
 import com.workledger.app.MainActivity
 import com.workledger.app.R
@@ -14,6 +15,7 @@ import com.workledger.app.data.SettingsRepository
 import com.workledger.app.data.WorkProfileEntity
 import com.workledger.app.data.WorkDayEntity
 import com.workledger.app.data.toDomain
+import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.WidgetSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.YearMonth
 
 class WorkLedgerWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
@@ -64,7 +67,17 @@ class WorkLedgerWidgetProvider : AppWidgetProvider() {
         setTextViewText(R.id.widget_profile, snapshot.profileName)
         setTextViewText(R.id.widget_today_status, snapshot.todayStatus)
         setTextViewText(R.id.widget_week_summary, snapshot.weekSummary)
-        setTextViewText(R.id.widget_hint, snapshot.hint)
+        setTextViewText(R.id.widget_hint, snapshot.targetLabel ?: snapshot.hint)
+        setViewVisibility(
+            R.id.widget_target_progress,
+            if (snapshot.targetLabel != null) View.VISIBLE else View.GONE,
+        )
+        setProgressBar(
+            R.id.widget_target_progress,
+            100,
+            snapshot.targetProgress,
+            false,
+        )
         setOnClickPendingIntent(R.id.widget_root, openAppIntent(context))
         setOnClickPendingIntent(R.id.widget_open, openAppIntent(context))
         setOnClickPendingIntent(
@@ -122,13 +135,20 @@ class WorkLedgerWidgetProvider : AppWidgetProvider() {
                     updatedAt = 0,
                 ).toDomain()
             val today = LocalDate.now()
-            val weekStart = today.minusDays(
-                (today.dayOfWeek.value - 1).toLong(),
-            )
+            val weekStart = if (settings.incomeMode == IncomeMode.WEEKLY) {
+                settings.payCycleContaining(today).start
+            } else {
+                today.minusDays(
+                    (today.dayOfWeek.value - 1).toLong(),
+                )
+            }
+            val monthStart = today.withDayOfMonth(1)
+            val goalStart = settings.goalRangeContaining(today).startDate
+            val rangeStart = listOf(weekStart, monthStart, goalStart).min()
             val records = database.workDayDao()
                 .getBetweenForProfile(
                     profileId = profileId,
-                    start = weekStart.toString(),
+                    start = rangeStart.toString(),
                     end = today.toString(),
                 )
                 .map(WorkDayEntity::toDomain)
@@ -138,6 +158,7 @@ class WorkLedgerWidgetProvider : AppWidgetProvider() {
                 settings = settings,
                 profileName = profile.name,
                 onboardingComplete = settings.onboardingComplete,
+                monthRecords = records,
             )
         }
     }

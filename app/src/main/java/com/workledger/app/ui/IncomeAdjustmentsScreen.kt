@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.IncomeAdjustment
 import com.workledger.app.domain.IncomeAdjustmentType
 import com.workledger.app.domain.PayCycle
@@ -78,12 +79,12 @@ fun IncomeAdjustmentsScreen(
     ) -> Unit,
     onDelete: (IncomeAdjustment) -> Unit,
 ) {
-    var selectedMonthText by rememberSaveable {
-        mutableStateOf(YearMonth.from(today).toString())
+    var selectedCycleStartText by rememberSaveable {
+        mutableStateOf(settings.payCycleContaining(today).start.toString())
     }
-    val selectedMonth = runCatching { YearMonth.parse(selectedMonthText) }
-        .getOrDefault(YearMonth.from(today))
-    val cycle = settings.payCycleFor(selectedMonth)
+    val selectedAnchor = runCatching { LocalDate.parse(selectedCycleStartText) }
+        .getOrDefault(today)
+    val cycle = settings.payCycleContaining(selectedAnchor)
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var typeName by rememberSaveable { mutableStateOf(IncomeAdjustmentType.BONUS.name) }
     val type = IncomeAdjustmentType.entries
@@ -112,8 +113,8 @@ fun IncomeAdjustmentsScreen(
         note = ""
     }
 
-    fun selectMonth(next: YearMonth) {
-        selectedMonthText = next.toString()
+    fun selectCycle(next: LocalDate) {
+        selectedCycleStartText = settings.payCycleContaining(next).start.toString()
         clearForm()
     }
 
@@ -140,11 +141,28 @@ fun IncomeAdjustmentsScreen(
         ) {
             PayCyclePicker(
                 cycle = cycle,
+                title = if (settings.incomeMode == IncomeMode.WEEKLY) {
+                    "周薪结算周期"
+                } else {
+                    "${cycle.startMonth.year}年${cycle.startMonth.monthValue}月工资周期"
+                },
                 onPrevious = {
-                    selectMonth(YearMonth.from(cycle.start).minusMonths(1))
+                    selectCycle(
+                        if (settings.incomeMode == IncomeMode.WEEKLY) {
+                            cycle.start.minusWeeks(1)
+                        } else {
+                            YearMonth.from(cycle.start).minusMonths(1).atDay(1)
+                        },
+                    )
                 },
                 onNext = {
-                    selectMonth(YearMonth.from(cycle.start).plusMonths(1))
+                    selectCycle(
+                        if (settings.incomeMode == IncomeMode.WEEKLY) {
+                            cycle.end.plusDays(1)
+                        } else {
+                            YearMonth.from(cycle.start).plusMonths(1).atDay(1)
+                        },
+                    )
                 },
             )
             Spacer(Modifier.height(17.dp))
@@ -348,6 +366,7 @@ fun IncomeAdjustmentsScreen(
 @Composable
 private fun PayCyclePicker(
     cycle: PayCycle,
+    title: String,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
 ) {
@@ -368,7 +387,7 @@ private fun PayCyclePicker(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "${cycle.startMonth.year}年${cycle.startMonth.monthValue}月工资周期",
+                text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = IosLabel,
             )
