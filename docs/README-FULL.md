@@ -1242,4 +1242,4 @@ CSV 只备份工时记录和每笔记录的班次快照，不包含模板定义�
 - 修复统计页顶栏与月份卡片重复、周薪目标卡副标题被截断、报表月汇总漏计津贴与扣款、跨月周无分摊说明、改周期无提示五处问题。
 - 加固日编辑面板展开 / 收起回归断言，消除全量跑偶发超时。
 - 质量门为 700 tests / 124 suites，0 failures，0 errors，0 skipped；Lint 无问题，Debug 与 Release 构建成功。
-- Release APK 为 1.2.3 / 66，SHA-256 `1c659f7e5b03a72cbc36241bb984abf8016514bdc9d32c70ab17d8e3db09f9ac`，证书 SHA-256 `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`。
+- Release APK 为 1.2.3 / 66，SHA-256 `d87bbe3a1ed3862cb726428026c0ac0d096dd3b743d09bbd221d2da0ad467f27`，证书 SHA-256 `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`。

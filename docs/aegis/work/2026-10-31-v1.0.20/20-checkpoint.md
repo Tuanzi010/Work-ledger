@@ -499,7 +499,7 @@ Full verification passed:
 - 新增 `PayCycleCopyTest`、`WeeklyProrationTest`、`WeeklyCycleIndexTest`、`IncomeCycleChangeDialogTest`、`WeeklyPayV123ScreenshotTest`、`WeeklyPayV123NarrowScreenshotTest`。
 - 修复：顶栏与月份卡片重复、目标卡副标题截断、月汇总漏计津贴与扣款、跨月周无说明、改周期无提示。
 - 质量门：700 tests / 124 suites，0 failures，0 errors，0 skipped；Lint 无问题；Debug/Release 构建成功。
-- APK：9,089,830 bytes；SHA-256 `1c659f7e5b03a72cbc36241bb984abf8016514bdc9d32c70ab17d8e3db09f9ac`；构建标识 `c6dae91a`；无 `INTERNET`，v2 签名通过。
+- APK：9,089,830 bytes；SHA-256 `d87bbe3a1ed3862cb726428026c0ac0d096dd3b743d09bbd221d2da0ad467f27`；构建标识 `d7ec89bd`；无 `INTERNET`，v2 签名通过。
 - 文档：`docs/RELEASE-v1.2.3.md`、`docs/QA-v1.2.3.md`、`docs/HANDOFF-v1.2.3.md`；产物：`outputs/v1.2.3`。
 - 未发布：GitHub Release `v1.2.3` 待用户确认后再发；本版报表月汇总口径变更需在发布说明中写明。
 - 下一版本：`1.2.4 / 67`，只修阻断缺陷并延续每版质量门；结算回溯周期上限继续暂缓。

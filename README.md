@@ -130,7 +130,7 @@
 | `记一笔-v1.2.3-工程源码.zip` | 对应本仓库的完整源码与文档快照 |
 | `记一笔-v1.2.3-校验值.txt` | APK、源码 ZIP 与关键截图的 SHA-256 |
 
-APK SHA-256：`1c659f7e5b03a72cbc36241bb984abf8016514bdc9d32c70ab17d8e3db09f9ac`
+APK SHA-256：`d87bbe3a1ed3862cb726428026c0ac0d096dd3b743d09bbd221d2da0ad467f27`
 
 源码 ZIP SHA-256：见 `记一笔-v1.2.3-校验值.txt`。
 

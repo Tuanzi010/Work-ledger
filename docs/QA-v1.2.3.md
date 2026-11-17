@@ -6,7 +6,7 @@
 - Room v7，备份 schema 10，CSV 17 列
 - 测试：700 条 / 124 个套件，0 失败，0 错误，0 跳过
 - APK：`记一笔-v1.2.3.apk`
-- APK SHA-256：`1c659f7e5b03a72cbc36241bb984abf8016514bdc9d32c70ab17d8e3db09f9ac`
+- APK SHA-256：`d87bbe3a1ed3862cb726428026c0ac0d096dd3b743d09bbd221d2da0ad467f27`
 
 ## 统计页周薪口径
 

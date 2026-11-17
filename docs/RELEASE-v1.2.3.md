@@ -48,9 +48,9 @@
 - APK Signature Scheme v2：通过
 - 证书 SHA-256：`81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`
 - APK 大小：9,089,830 bytes
-- 构建标识：`c6dae91a`
-- 构建时间：`2026-11-18 03:22:17 +08:00`
-- APK SHA-256：`1c659f7e5b03a72cbc36241bb984abf8016514bdc9d32c70ab17d8e3db09f9ac`
+- 构建标识：`d7ec89bd`
+- 构建时间：`2026-11-18 03:31:14 +08:00`
+- APK SHA-256：`d87bbe3a1ed3862cb726428026c0ac0d096dd3b743d09bbd221d2da0ad467f27`
 
 ## 截图
 
