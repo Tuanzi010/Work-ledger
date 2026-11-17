@@ -84,6 +84,7 @@ enum class CustomIncomeCadence(val label: String) {
     PAY_CYCLE("每个工资周期"),
     WORKDAY("每个出勤日"),
     ONE_TIME("仅一次"),
+    DATE_LIST("指定日期"),
 }
 
 /** 收入设置中的周期型或一次性自定义津贴、扣款。 */
@@ -95,6 +96,10 @@ data class CustomIncomeRule(
     val cadence: CustomIncomeCadence,
     val targetCycleStart: LocalDate? = null,
     val enabled: Boolean = true,
+    /** 仅 [CustomIncomeCadence.DATE_LIST] 使用；按日期升序、已去重。 */
+    val dates: List<LocalDate> = emptyList(),
+    /** 为 true 时按「几号」每月重复，年份不参与匹配。 */
+    val repeatMonthly: Boolean = false,
 )
 
 /** 当前工资周期实际计入的一条自定义津贴或扣款。 */
@@ -104,6 +109,12 @@ data class CustomIncomeAmount(
     val type: IncomeAdjustmentType,
     val cadence: CustomIncomeCadence,
     val amountCents: Long,
+    /** 已到账天数，仅 [CustomIncomeCadence.DATE_LIST] 有意义。 */
+    val matchedDays: Int = 0,
+    /** 待到账天数，不计入 [amountCents]。 */
+    val pendingDays: Int = 0,
+    /** 待到账金额，不计入 [amountCents]。 */
+    val pendingAmountCents: Long = 0L,
 )
 
 /**

@@ -88,10 +88,10 @@ class BackupFormatException(message: String) : IllegalArgumentException(message)
 
 object BackupCodec {
     const val FORMAT = "work-ledger-backup"
-    const val SCHEMA_VERSION = 9
+    const val SCHEMA_VERSION = 10
 
     /** 旧版缺少的日历或编辑器设置按安全默认值读取。 */
-    val SUPPORTED_SCHEMA_VERSIONS = setOf(1, 2, 3, 4, 5, 6, 7, 8, 9)
+    val SUPPORTED_SCHEMA_VERSIONS = setOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
     const val MAX_BACKUP_CHARS = 8 * 1024 * 1024
 
     fun encode(backup: WorkLedgerBackup): String {
@@ -886,6 +886,16 @@ object BackupCodec {
                         "targetCycleStart",
                         rule.targetCycleStart?.toString() ?: JSONObject.NULL,
                     )
+                    .put(
+                        "dates",
+                        JSONArray().apply {
+                            rule.dates
+                                .distinct()
+                                .sorted()
+                                .forEach { date -> put(date.toString()) }
+                        },
+                    )
+                    .put("repeatMonthly", rule.repeatMonthly)
                     .put("enabled", rule.enabled),
             )
         }
@@ -904,7 +914,9 @@ object BackupCodec {
                 val name = item.requiredString("name").trim()
                 val type = item.requiredEnum<IncomeAdjustmentType>("type")
                 val amount = item.requiredInt("amountCents")
-                val cadence = item.requiredEnum<CustomIncomeCadence>("cadence")
+                val cadence = item.enumOrNull<CustomIncomeCadence>("cadence")
+                    // 更高版本写入的新计费方式在本版本无法计算，跳过而不是整包失败。
+                    ?: continue
                 val targetCycleStart = item.nullableString("targetCycleStart")
                     ?.let { stored ->
                         runCatching { LocalDate.parse(stored) }
@@ -912,6 +924,18 @@ object BackupCodec {
                                 throw BackupFormatException("自定义项目生效周期无效")
                             }
                     }
+                val dates = item.optJSONArray("dates")
+                    ?.let { array ->
+                        buildList {
+                            for (dateIndex in 0 until array.length()) {
+                                val stored = array.optString(dateIndex, "")
+                                val date = runCatching { LocalDate.parse(stored) }
+                                    .getOrNull()
+                                if (date != null && date !in this) add(date)
+                            }
+                        }
+                    }
+                    .orEmpty()
                 if (
                     id.isEmpty() ||
                     id.length > 64 ||
@@ -938,6 +962,10 @@ object BackupCodec {
                             ?.takeIf {
                                 cadence == CustomIncomeCadence.ONE_TIME
                             },
+                        dates = dates
+                            .takeIf { cadence == CustomIncomeCadence.DATE_LIST }
+                            .orEmpty(),
+                        repeatMonthly = item.optBoolean("repeatMonthly", false),
                         enabled = item.optBoolean("enabled", true),
                     ),
                 )
@@ -1895,5 +1923,11 @@ object BackupCodec {
         val stored = requiredString(key)
         return enumValues<T>().firstOrNull { it.name == stored }
             ?: throw BackupFormatException("备份中的 $key 无效")
+    }
+
+    private inline fun <reified T : Enum<T>> JSONObject.enumOrNull(key: String): T? {
+        val stored = optString(key, "")
+        if (stored.isEmpty()) return null
+        return enumValues<T>().firstOrNull { it.name == stored }
     }
 }

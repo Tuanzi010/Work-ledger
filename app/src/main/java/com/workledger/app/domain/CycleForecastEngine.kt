@@ -16,6 +16,8 @@ object CycleForecastEngine {
             adjustments = context.adjustments,
             holidayPayMultipliers = holidayPayMultipliers,
             scheduledWorkdayOverrides = workdayOverrides,
+            // 已记部分只把今天之前（含今天）到期的指定日期补贴计入。
+            asOf = context.today,
         )
         if (!context.settings.hasIncomeConfigured) {
             return CycleForecast(
@@ -79,6 +81,8 @@ object CycleForecastEngine {
             adjustments = context.adjustments,
             holidayPayMultipliers = holidayPayMultipliers,
             scheduledWorkdayOverrides = workdayOverrides,
+            // 预测按整个周期都结束来算，未到期的指定日期补贴一并计入。
+            asOf = cycle.end,
         )
         return CycleForecast(
             cycle = cycle,

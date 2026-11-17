@@ -155,7 +155,7 @@ object PayrollSettlementBuilder {
                 addIfPositive(
                     label = item.name,
                     amountCents = item.amountCents,
-                    detail = item.cadence.label,
+                    detail = customIncomeDetail(item),
                     category = if (item.type.isDeduction) {
                         PayrollSettlementLineCategory.DEDUCTION
                     } else {
@@ -219,6 +219,16 @@ object PayrollSettlementBuilder {
                 category = category,
             ),
         )
+    }
+
+    /**
+     * 结算明细里的计入方式说明。
+     * 指定日期规则写明天数，结算时 asOf 为 null，全部计入，不会出现待到账。
+     */
+    private fun customIncomeDetail(item: CustomIncomeAmount): String {
+        if (item.cadence != CustomIncomeCadence.DATE_LIST) return item.cadence.label
+        val days = item.matchedDays
+        return if (days > 0) "指定日期 $days 天" else item.cadence.label
     }
 }
 

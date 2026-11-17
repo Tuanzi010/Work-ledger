@@ -510,6 +510,8 @@ fun IosChoiceChip(
     horizontalPadding: Dp = 12.dp,
     verticalPadding: Dp = 10.dp,
     textStyle: TextStyle = MaterialTheme.typography.labelMedium,
+    /** 未选中时描一条细边，避免浅色底在白卡上完全看不见。 */
+    outlineWhenUnselected: Boolean = false,
 ) {
     val reduceMotion = LocalReduceMotion.current
     val backgroundColor by animateColorAsState(
@@ -540,6 +542,17 @@ fun IosChoiceChip(
             }
             .clip(shape)
             .background(backgroundColor)
+            .then(
+                if (outlineWhenUnselected && !selected) {
+                    Modifier.border(
+                        width = 0.8.dp,
+                        color = IosSeparator,
+                        shape = shape,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

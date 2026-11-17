@@ -209,6 +209,8 @@ object ReportMath {
                     adjustments = adjustments.toList(),
                     holidayPayMultipliers = holidayPayMultipliers,
                     scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+                    // 报告按生成日截断，未到期的指定日期补贴不计入。
+                    asOf = generatedOn,
                 )
                 allowance += cycleIncome.allowancePayCents
                 oneTimeIncome += cycleIncome.oneTimeIncomeCents

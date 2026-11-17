@@ -1067,7 +1067,7 @@ fun IncomeSettingsScreen(
                         color = IosLabel,
                     )
                     Text(
-                        text = "可设置每个工资周期、每个出勤日或仅一次",
+                        text = "可设置周期、出勤日、指定日期或仅一次",
                         style = MaterialTheme.typography.bodySmall,
                         color = IosSecondaryLabel,
                         maxLines = 1,
@@ -1112,7 +1112,7 @@ fun IncomeSettingsScreen(
                     color = IosBlue,
                 )
                 Text(
-                    text = "支持周期、出勤日和仅一次",
+                    text = "支持四种计入方式",
                     style = MaterialTheme.typography.labelSmall,
                     color = IosSecondaryLabel,
                 )
@@ -1209,8 +1209,8 @@ fun IncomeSettingsScreen(
     if (customRuleDialogOpen) {
         CustomIncomeRuleDialog(
             initial = editingCustomRule,
-            defaultCycleStart = cyclePreview?.start
-                ?: settings.payCycleContaining(today).start,
+            cycle = cyclePreview ?: settings.payCycleContaining(today),
+            today = today,
             onDismiss = {
                 customRuleDialogOpen = false
                 editingCustomRule = null
@@ -2201,6 +2201,24 @@ private fun OvertimeCompensationRow(
     }
 }
 
+/** 指定日期规则的副标题：不重复时列日期，重复时列「几号」。 */
+internal fun dateListDetail(rule: CustomIncomeRule): String {
+    if (rule.dates.isEmpty()) return "指定日期 · 未选择"
+    if (rule.repeatMonthly) {
+        val days = rule.dates.map { it.dayOfMonth }.distinct().sorted()
+        val shown = days.take(3).joinToString("/")
+        val suffix = if (days.size > 3) " 等 ${days.size} 天" else " 号"
+        return "每月 $shown$suffix"
+    }
+    val count = rule.dates.size
+    // 窄屏一行放不下 4 个日期，只列 3 个并注明总数。
+    val shown = rule.dates.take(3).joinToString("、") {
+        "${it.monthValue}/${it.dayOfMonth}"
+    }
+    val suffix = if (count > 3) " 等 $count 天" else " · $count 天"
+    return "指定日期 $shown$suffix"
+}
+
 @Composable
 private fun CustomIncomeRuleRow(
     rule: CustomIncomeRule,
@@ -2212,6 +2230,7 @@ private fun CustomIncomeRuleRow(
         CustomIncomeCadence.WORKDAY -> "每个出勤日"
         CustomIncomeCadence.ONE_TIME ->
             "仅一次 · ${rule.targetCycleStart ?: "未指定周期"}"
+        CustomIncomeCadence.DATE_LIST -> dateListDetail(rule)
     }
     Row(
         modifier = Modifier
@@ -2246,7 +2265,9 @@ private fun CustomIncomeRuleRow(
         }
         TextButton(
             onClick = onEdit,
-            modifier = Modifier.heightIn(min = WorkLedgerTokens.TouchTarget),
+            modifier = Modifier
+                .heightIn(min = WorkLedgerTokens.TouchTarget)
+                .testTag("custom_income_rule_edit_${rule.id}"),
         ) {
             Text(
                 text = "修改",
@@ -2256,7 +2277,9 @@ private fun CustomIncomeRuleRow(
         }
         TextButton(
             onClick = onDelete,
-            modifier = Modifier.heightIn(min = WorkLedgerTokens.TouchTarget),
+            modifier = Modifier
+                .heightIn(min = WorkLedgerTokens.TouchTarget)
+                .testTag("custom_income_rule_delete_${rule.id}"),
         ) {
             Text(
                 text = "删除",
@@ -2270,7 +2293,41 @@ private fun CustomIncomeRuleRow(
 @Composable
 private fun CustomIncomeRuleDialog(
     initial: CustomIncomeRule?,
-    defaultCycleStart: LocalDate,
+    cycle: PayCycle,
+    today: LocalDate,
+    onDismiss: () -> Unit,
+    onConfirm: (CustomIncomeRule) -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .imePadding(),
+            shape = RoundedCornerShape(20.dp),
+            color = ElevatedBackground,
+            contentColor = IosLabel,
+        ) {
+            CustomIncomeRuleForm(
+                initial = initial,
+                cycle = cycle,
+                today = today,
+                onDismiss = onDismiss,
+                onConfirm = onConfirm,
+            )
+        }
+    }
+}
+
+/**
+ * 弹窗内容单独抽出，便于 Robolectric 直接渲染表单：
+ * Compose 的 Dialog 窗口在 Robolectric 下对文本输入会无限重组。
+ */
+@Composable
+internal fun CustomIncomeRuleForm(
+    initial: CustomIncomeRule?,
+    cycle: PayCycle,
+    today: LocalDate,
     onDismiss: () -> Unit,
     onConfirm: (CustomIncomeRule) -> Unit,
 ) {
@@ -2293,8 +2350,15 @@ private fun CustomIncomeRuleDialog(
         )
     }
     var targetCycleStart by remember(initial) {
-        mutableStateOf(initial?.targetCycleStart ?: defaultCycleStart)
+        mutableStateOf(initial?.targetCycleStart ?: cycle.start)
     }
+    var selectedDates by remember(initial) {
+        mutableStateOf(initial?.dates?.toSet().orEmpty())
+    }
+    var repeatMonthly by remember(initial) {
+        mutableStateOf(initial?.repeatMonthly ?: false)
+    }
+    var datePickerOpen by remember(initial) { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val amountCents = WorkLedgerMath.parseMoneyToCents(
         input = amountText,
@@ -2305,27 +2369,29 @@ private fun CustomIncomeRuleDialog(
     val cadence = CustomIncomeCadence.entries.firstOrNull {
         it.name == cadenceName
     } ?: CustomIncomeCadence.PAY_CYCLE
+    val previewCycle = remember(cadence, targetCycleStart, repeatMonthly) {
+        if (cadence == CustomIncomeCadence.DATE_LIST) {
+            PayCycle.forMonth(
+                month = java.time.YearMonth.from(targetCycleStart),
+                startDay = cycle.start.dayOfMonth,
+                endDay = cycle.end.dayOfMonth,
+            )
+        } else {
+            null
+        }
+    }
     val canSave = name.trim().isNotEmpty() &&
         name.trim().length <= 40 &&
         amountCents != null &&
-        amountCents > 0
+        amountCents > 0 &&
+        (cadence != CustomIncomeCadence.DATE_LIST || selectedDates.isNotEmpty())
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .imePadding(),
-            shape = RoundedCornerShape(20.dp),
-            color = ElevatedBackground,
-            contentColor = IosLabel,
-        ) {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 680.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(18.dp),
-            ) {
+    Column(
+        modifier = Modifier
+            .heightIn(max = 680.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp),
+    ) {
                 Text(
                     text = if (initial == null) {
                         "新增自定义津贴或扣款"
@@ -2394,21 +2460,55 @@ private fun CustomIncomeRuleDialog(
                     color = IosSecondaryLabel,
                 )
                 Spacer(Modifier.height(7.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    CustomIncomeCadence.entries.forEach { option ->
-                        IosChoiceChip(
-                            label = option.label,
-                            selected = cadence == option,
-                            onClick = { cadenceName = option.name },
-                            modifier = Modifier.weight(1f),
-                            testTag = "custom_income_cadence_${option.name}",
-                            horizontalPadding = 4.dp,
-                            textStyle = MaterialTheme.typography.labelSmall,
-                        )
+                // 4 个中文选项在 320dp 下一行会挤压，改成紧凑的 2×2 网格。
+                CustomIncomeCadence.entries.chunked(2).forEachIndexed {
+                        rowIndex,
+                        rowOptions,
+                    ->
+                    if (rowIndex > 0) {
+                        Spacer(Modifier.height(6.dp))
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        rowOptions.forEach { option ->
+                            IosChoiceChip(
+                                label = option.label,
+                                selected = cadence == option,
+                                onClick = {
+                                    cadenceName = option.name
+                                    if (option != CustomIncomeCadence.DATE_LIST) {
+                                        selectedDates = emptySet()
+                                        repeatMonthly = false
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                testTag = "custom_income_cadence_${option.name}",
+                                horizontalPadding = 4.dp,
+                                verticalPadding = 9.dp,
+                                minHeight = 40.dp,
+                                outlineWhenUnselected = true,
+                                shape = RoundedCornerShape(10.dp),
+                                textStyle = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        if (rowOptions.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (cadence == CustomIncomeCadence.DATE_LIST) {
+                    Spacer(Modifier.height(14.dp))
+                    DateListRuleSection(
+                        cycle = previewCycle ?: cycle,
+                        today = today,
+                        selectedDates = selectedDates,
+                        repeatMonthly = repeatMonthly,
+                        dailyAmountCents = amountCents?.toLong() ?: 0L,
+                        onPickDates = { datePickerOpen = true },
+                        onRepeatMonthlyChange = { repeatMonthly = it },
+                    )
                 }
                 if (cadence == CustomIncomeCadence.ONE_TIME) {
                     Spacer(Modifier.height(10.dp))
@@ -2493,15 +2593,156 @@ private fun CustomIncomeRuleDialog(
                                             cadence ==
                                                 CustomIncomeCadence.ONE_TIME
                                         },
+                                    dates = if (
+                                        cadence == CustomIncomeCadence.DATE_LIST
+                                    ) {
+                                        selectedDates.sorted()
+                                    } else {
+                                        emptyList()
+                                    },
+                                    repeatMonthly =
+                                        cadence == CustomIncomeCadence.DATE_LIST &&
+                                            repeatMonthly,
                                     enabled = initial?.enabled ?: true,
                                 ),
                             )
                         },
                     )
                 }
-            }
-        }
     }
+
+    if (datePickerOpen) {
+        LedgerDateMultiPickerDialog(
+            cycle = previewCycle ?: cycle,
+            initialDates = selectedDates,
+            repeatMonthly = repeatMonthly,
+            today = today,
+            dailyAmountCents = amountCents?.toLong() ?: 0L,
+            onDismiss = { datePickerOpen = false },
+            onConfirm = { picked ->
+                selectedDates = picked
+                datePickerOpen = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun DateListRuleSection(
+    cycle: PayCycle,
+    today: LocalDate,
+    selectedDates: Set<LocalDate>,
+    repeatMonthly: Boolean,
+    dailyAmountCents: Long,
+    onPickDates: () -> Unit,
+    onRepeatMonthlyChange: (Boolean) -> Unit,
+) {
+    val arrivedDays = selectedDates.count { !it.isAfter(today) }
+    val subtitle = when {
+        selectedDates.isEmpty() -> "还没有选择日期"
+        repeatMonthly -> dateListDetail(
+            CustomIncomeRule(
+                id = "preview",
+                name = "preview",
+                type = IncomeAdjustmentType.ALLOWANCE,
+                amountCents = 1,
+                cadence = CustomIncomeCadence.DATE_LIST,
+                dates = selectedDates.sorted(),
+                repeatMonthly = true,
+            ),
+        )
+        else -> "已选 ${selectedDates.size} 天 · 已过 $arrivedDays 天"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = WorkLedgerTokens.TouchTarget)
+            .testTag("custom_income_rule_dates")
+            .clickable(role = Role.Button, onClickLabel = "选择日期") {
+                onPickDates()
+            }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "选择日期",
+                style = MaterialTheme.typography.bodyLarge,
+                color = IosLabel,
+                maxLines = 1,
+            )
+            Text(
+                text = subtitle,
+                modifier = Modifier.testTag("custom_income_rule_dates_detail"),
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = if (selectedDates.isEmpty()) "选择" else "修改",
+            style = MaterialTheme.typography.labelMedium,
+            color = IosBlue,
+            maxLines = 1,
+        )
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(IosSeparator.copy(alpha = 0.6f)),
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = WorkLedgerTokens.TouchTarget),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "每月重复",
+                style = MaterialTheme.typography.bodyLarge,
+                color = IosLabel,
+                maxLines = 1,
+            )
+            Text(
+                text = if (repeatMonthly) {
+                    "按所选「几号」每月生效，小月缺日不计"
+                } else {
+                    "只在 ${cycle.label} 生效"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        LedgerSwitch(
+            checked = repeatMonthly,
+            onCheckedChange = onRepeatMonthlyChange,
+            modifier = Modifier.testTag("custom_income_rule_repeat"),
+        )
+    }
+    if (!repeatMonthly && selectedDates.isNotEmpty()) {
+        val pendingDays = selectedDates.count { it.isAfter(today) }
+        Text(
+            text = if (pendingDays > 0) {
+                "已到账 ${WorkLedgerMath.formatMoney(dailyAmountCents * arrivedDays)} · " +
+                    "待到账 ${WorkLedgerMath.formatMoney(dailyAmountCents * pendingDays)}"
+            } else {
+                "已到账 ${WorkLedgerMath.formatMoney(dailyAmountCents * arrivedDays)}"
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("custom_income_rule_dates_amount"),
+            style = MaterialTheme.typography.bodySmall,
+            color = IosGreen,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    Spacer(Modifier.height(6.dp))
 }
 
 private fun shiftCycleStart(start: LocalDate, months: Long): LocalDate {

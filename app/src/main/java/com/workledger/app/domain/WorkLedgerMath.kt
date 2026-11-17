@@ -675,6 +675,7 @@ object WorkLedgerMath {
         holidayPayMultipliers: Map<LocalDate, Int> =
             settings.holidayPayMultipliers(),
         scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+        asOf: LocalDate? = null,
     ): WeeklyPayCalculation {
         val plannedWorkdays = plannedDaysWithOverrides(
             start = cycle.start,
@@ -700,6 +701,7 @@ object WorkLedgerMath {
             adjustments = adjustments,
             holidayPayMultipliers = holidayPayMultipliers,
             scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = asOf,
         )
         return WeeklyPayCalculation(
             cycle = cycle,
@@ -788,6 +790,7 @@ object WorkLedgerMath {
         holidayPayMultipliers: Map<LocalDate, Int> =
             settings.holidayPayMultipliers(),
         scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+        asOf: LocalDate? = null,
     ): IncomeSummary {
         if (settings.incomeMode == IncomeMode.WEEKLY) {
             return calculateWeeklyModeIncomeForRange(
@@ -797,6 +800,7 @@ object WorkLedgerMath {
                 adjustments = adjustments,
                 holidayPayMultipliers = holidayPayMultipliers,
                 scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+                asOf = asOf,
             )
         }
         val periodDays = days.filter { cycle.contains(it.date) }
@@ -897,18 +901,29 @@ object WorkLedgerMath {
             0L
         }
         val customIncomeAmounts = settings.customIncomeRules.mapNotNull { rule ->
+            val match = dateListRuleMatch(rule, cycle, asOf)
             val amount = customIncomeRuleAmount(
                 rule = rule,
                 cycle = cycle,
                 workingDays = summary.workingDays,
+                asOf = asOf,
             )
-            amount.takeIf { it > 0 }?.let {
+            val pendingAmount = if (rule.cadence == CustomIncomeCadence.DATE_LIST) {
+                rule.amountCents.toLong() * match.pendingDays
+            } else {
+                0L
+            }
+            if (amount <= 0 && pendingAmount <= 0) return@mapNotNull null
+            run {
                 CustomIncomeAmount(
                     ruleId = rule.id,
                     name = rule.name,
                     type = rule.type,
                     cadence = rule.cadence,
-                    amountCents = it,
+                    amountCents = amount,
+                    matchedDays = match.arrivedDays,
+                    pendingDays = match.pendingDays,
+                    pendingAmountCents = pendingAmount,
                 )
             }
         }
@@ -972,6 +987,7 @@ object WorkLedgerMath {
         adjustments: List<IncomeAdjustment>,
         holidayPayMultipliers: Map<LocalDate, Int>,
         scheduledWorkdayOverrides: Map<LocalDate, Boolean>,
+        asOf: LocalDate? = null,
     ): IncomeSummary {
         val periodDays = days.filter { period.contains(it.date) }
         val weeklySchedule = WeeklyPayCycleSchedule(settings.weekStartsOn)
@@ -1094,6 +1110,7 @@ object WorkLedgerMath {
 
             settings.customIncomeRules.forEach ruleLoop@ { rule ->
                 if (!rule.enabled || rule.amountCents <= 0) return@ruleLoop
+                val match = dateListRuleMatch(rule, week, asOf)
                 val amount = when (rule.cadence) {
                     CustomIncomeCadence.WORKDAY -> rule.amountCents.toLong() *
                         segmentWorkingDays
@@ -1115,14 +1132,26 @@ object WorkLedgerMath {
                             0L
                         }
                     }
+                    CustomIncomeCadence.DATE_LIST ->
+                        rule.amountCents.toLong() * match.arrivedDays
                 }
-                if (amount > 0) {
+                val pendingAmount = if (
+                    rule.cadence == CustomIncomeCadence.DATE_LIST
+                ) {
+                    rule.amountCents.toLong() * match.pendingDays
+                } else {
+                    0L
+                }
+                if (amount > 0 || pendingAmount > 0) {
                     customAmounts += CustomIncomeAmount(
                         ruleId = rule.id,
                         name = rule.name,
                         type = rule.type,
                         cadence = rule.cadence,
                         amountCents = amount,
+                        matchedDays = match.arrivedDays,
+                        pendingDays = match.pendingDays,
+                        pendingAmountCents = pendingAmount,
                     )
                 }
             }
@@ -1153,6 +1182,10 @@ object WorkLedgerMath {
             .map { linkedAmounts ->
                 linkedAmounts.first().copy(
                     amountCents = linkedAmounts.sumOf(CustomIncomeAmount::amountCents),
+                    matchedDays = linkedAmounts.sumOf(CustomIncomeAmount::matchedDays),
+                    pendingDays = linkedAmounts.sumOf(CustomIncomeAmount::pendingDays),
+                    pendingAmountCents =
+                        linkedAmounts.sumOf(CustomIncomeAmount::pendingAmountCents),
                 )
             }
         val customAllowanceCents = mergedCustomAmounts
@@ -1214,6 +1247,7 @@ object WorkLedgerMath {
         rule: CustomIncomeRule,
         cycle: PayCycle,
         workingDays: Int,
+        asOf: LocalDate? = null,
     ): Long {
         if (!rule.enabled || rule.amountCents <= 0) return 0
         val amount = rule.amountCents.toLong()
@@ -1224,7 +1258,70 @@ object WorkLedgerMath {
                 if (workingDays > 0) amount * workingDays else 0
             CustomIncomeCadence.ONE_TIME ->
                 if (rule.targetCycleStart == cycle.start) amount else 0
+            CustomIncomeCadence.DATE_LIST ->
+                amount * dateListRuleMatch(rule, cycle, asOf).arrivedDays
         }
+    }
+
+    /** 指定日期规则在一个工资周期内的命中情况。 */
+    data class DateListRuleMatch(
+        val arrivedDays: Int,
+        val pendingDays: Int,
+        val outOfCycleDays: Int,
+    ) {
+        val matchedDays: Int
+            get() = arrivedDays + pendingDays
+    }
+
+    /**
+     * 计算 [CustomIncomeRule.dates] 在 [cycle] 内的命中天数。
+     *
+     * [asOf] 为 null 表示不限到达时间（已结算周期、结算预览）；
+     * 否则只把 date <= asOf 的日期算作已到账，其余计入待到账。
+     *
+     * 每月重复时按「几号」匹配，小月缺日不收敛到月末。
+     */
+    fun dateListRuleMatch(
+        rule: CustomIncomeRule,
+        cycle: PayCycle,
+        asOf: LocalDate? = null,
+    ): DateListRuleMatch {
+        if (rule.cadence != CustomIncomeCadence.DATE_LIST) {
+            return DateListRuleMatch(0, 0, 0)
+        }
+        if (rule.dates.isEmpty()) return DateListRuleMatch(0, 0, 0)
+        if (rule.repeatMonthly) {
+            val daysOfMonth = rule.dates.mapTo(HashSet()) { it.dayOfMonth }
+            var arrived = 0
+            var pending = 0
+            var date = cycle.start
+            while (!date.isAfter(cycle.end)) {
+                if (date.dayOfMonth in daysOfMonth) {
+                    if (asOf == null || !date.isAfter(asOf)) {
+                        arrived += 1
+                    } else {
+                        pending += 1
+                    }
+                }
+                date = date.plusDays(1)
+            }
+            return DateListRuleMatch(arrived, pending, 0)
+        }
+        var arrived = 0
+        var pending = 0
+        var outOfCycle = 0
+        rule.dates.forEach { date ->
+            if (!cycle.contains(date)) {
+                outOfCycle += 1
+                return@forEach
+            }
+            if (asOf == null || !date.isAfter(asOf)) {
+                arrived += 1
+            } else {
+                pending += 1
+            }
+        }
+        return DateListRuleMatch(arrived, pending, outOfCycle)
     }
 
     /**
@@ -1297,6 +1394,7 @@ object WorkLedgerMath {
         holidayPayMultipliers: Map<LocalDate, Int> =
             settings.holidayPayMultipliers(),
         scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+        asOf: LocalDate? = null,
     ): MonthInsight {
         val cycle = settings.payCycleFor(month)
         return buildPeriodInsight(
@@ -1310,6 +1408,7 @@ object WorkLedgerMath {
             adjustments = adjustments,
             holidayPayMultipliers = holidayPayMultipliers,
             scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = asOf,
         )
     }
 
@@ -1321,6 +1420,7 @@ object WorkLedgerMath {
         holidayPayMultipliers: Map<LocalDate, Int> =
             settings.holidayPayMultipliers(),
         scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+        asOf: LocalDate? = null,
     ): MonthInsight {
         return buildPeriodInsight(
             month = month,
@@ -1332,6 +1432,7 @@ object WorkLedgerMath {
             adjustments = adjustments,
             holidayPayMultipliers = holidayPayMultipliers,
             scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = asOf,
         )
     }
 
@@ -1343,6 +1444,7 @@ object WorkLedgerMath {
         holidayPayMultipliers: Map<LocalDate, Int> =
             settings.holidayPayMultipliers(),
         scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+        asOf: LocalDate? = null,
     ): MonthInsight = when (settings.goalPeriodMode) {
         GoalPeriodMode.NATURAL_MONTH -> buildMonthlyInsight(
             month = month,
@@ -1351,6 +1453,7 @@ object WorkLedgerMath {
             adjustments = adjustments,
             holidayPayMultipliers = holidayPayMultipliers,
             scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = asOf,
         )
 
         GoalPeriodMode.PAY_CYCLE -> buildInsight(
@@ -1360,6 +1463,7 @@ object WorkLedgerMath {
             adjustments = adjustments,
             holidayPayMultipliers = holidayPayMultipliers,
             scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = asOf,
         )
     }
 
@@ -1375,6 +1479,7 @@ object WorkLedgerMath {
         holidayPayMultipliers: Map<LocalDate, Int> =
             settings.holidayPayMultipliers(),
         scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+        asOf: LocalDate? = null,
     ): MonthInsight {
         val periodDays = days.filter { !it.date.isBefore(start) && !it.date.isAfter(end) }
         val workingDays = periodDays.filter { it.status == DayStatus.WORKING }
@@ -1416,6 +1521,7 @@ object WorkLedgerMath {
                 adjustments = adjustments,
                 holidayPayMultipliers = holidayPayMultipliers,
                 scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+                asOf = asOf,
             ),
             longestDay = longestDay,
             scheduledMinutes = scheduledMinutes,

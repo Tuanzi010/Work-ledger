@@ -205,6 +205,16 @@ fun StatisticsScreen(
                 )
             }
 
+            if (state.cycleInsight.income.customIncomeAmounts.any {
+                    it.pendingDays > 0
+                }
+            ) {
+                Spacer(Modifier.height(12.dp))
+                CustomIncomePendingCard(
+                    amounts = state.cycleInsight.income.customIncomeAmounts,
+                )
+            }
+
             Spacer(Modifier.height(20.dp))
             IosSectionHeader(text = goalInsight.goalRange.performanceTitle)
             TargetCard(
@@ -258,6 +268,65 @@ private fun statisticsCycleLabel(
     }
     return "${cycles.first().start.shortLabel()}–${cycles.last().end.shortLabel()}" +
         " · ${cycles.size} 个周期"
+}
+
+/**
+ * 指定日期补贴的待到账明细。
+ *
+ * 只在有未到期日期时出现，避免平时多一张空卡片。已到账金额已经计入
+ * CycleSummaryCard 的应发，这里只解释「还有多少没到账」。
+ */
+@Composable
+private fun CustomIncomePendingCard(
+    amounts: List<com.workledger.app.domain.CustomIncomeAmount>,
+) {
+    val pending = amounts.filter { it.pendingDays > 0 }
+    IosGroup(modifier = Modifier.testTag("statistics_pending_custom_income")) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "待到账",
+                style = MaterialTheme.typography.titleMedium,
+                color = IosLabel,
+                maxLines = 1,
+            )
+            Text(
+                text = "指定日期到达后才计入收入，共 ${pending.sumOf { it.pendingDays }} 天",
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(10.dp))
+            pending.forEachIndexed { index, item ->
+                if (index > 0) {
+                    Spacer(Modifier.height(8.dp))
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pending_custom_income_${item.ruleId}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = item.name,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = IosLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${item.pendingDays} 天 · ${
+                            WorkLedgerMath.formatMoney(item.pendingAmountCents)
+                        }",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = IosOrange,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

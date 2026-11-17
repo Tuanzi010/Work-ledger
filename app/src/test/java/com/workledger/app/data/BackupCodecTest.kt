@@ -1109,4 +1109,94 @@ class BackupCodecTest {
             BackupCodec.decode(encoded.toString())
         }
     }
+
+    @Test
+    fun dateListRuleRoundTripKeepsDatesAndMonthlyRepeat() {
+        val rule = CustomIncomeRule(
+            id = "night-dates",
+            name = "夜班补贴",
+            type = IncomeAdjustmentType.ALLOWANCE,
+            amountCents = 3_000,
+            cadence = CustomIncomeCadence.DATE_LIST,
+            dates = listOf(
+                LocalDate.of(2026, 11, 1),
+                LocalDate.of(2026, 11, 7),
+                LocalDate.of(2026, 11, 9),
+            ),
+            repeatMonthly = true,
+        )
+        val backup = sampleBackup().let { base ->
+            base.copy(
+                settings = base.settings.copy(customIncomeRules = listOf(rule)),
+            )
+        }
+
+        val encoded = BackupCodec.encode(backup)
+        val decoded = BackupCodec.decode(encoded)
+
+        assertEquals(10, decoded.schemaVersion)
+        assertEquals(listOf(rule), decoded.settings.customIncomeRules)
+    }
+
+    @Test
+    fun schemaNineBackupWithoutDateFieldsLoadsWithEmptyDates() {
+        val rule = CustomIncomeRule(
+            id = "legacy-rule",
+            name = "全勤奖",
+            type = IncomeAdjustmentType.ALLOWANCE,
+            amountCents = 10_000,
+            cadence = CustomIncomeCadence.PAY_CYCLE,
+        )
+        val backup = sampleBackup().let { base ->
+            base.copy(
+                settings = base.settings.copy(customIncomeRules = listOf(rule)),
+            )
+        }
+        val root = JSONObject(BackupCodec.encode(backup)).put("schemaVersion", 9)
+        root.getJSONObject("settings")
+            .getJSONArray("customIncomeRules")
+            .getJSONObject(0)
+            .apply {
+                remove("dates")
+                remove("repeatMonthly")
+            }
+
+        val decoded = BackupCodec.decode(root.toString())
+
+        val restored = decoded.settings.customIncomeRules.single()
+        assertTrue(restored.dates.isEmpty())
+        assertFalse(restored.repeatMonthly)
+        assertEquals(CustomIncomeCadence.PAY_CYCLE, restored.cadence)
+    }
+
+    @Test
+    fun unknownCadenceSkipsOnlyThatRule() {
+        val keep = CustomIncomeRule(
+            id = "keep",
+            name = "餐补",
+            type = IncomeAdjustmentType.ALLOWANCE,
+            amountCents = 1_500,
+            cadence = CustomIncomeCadence.WORKDAY,
+        )
+        val backup = sampleBackup().let { base ->
+            base.copy(
+                settings = base.settings.copy(customIncomeRules = listOf(keep)),
+            )
+        }
+        val root = JSONObject(BackupCodec.encode(backup))
+        val rules = root.getJSONObject("settings").getJSONArray("customIncomeRules")
+        rules.put(
+            JSONObject()
+                .put("id", "future-rule")
+                .put("name", "未来计费方式")
+                .put("type", IncomeAdjustmentType.ALLOWANCE.name)
+                .put("amountCents", 2_000)
+                .put("cadence", "YEARLY_TOTAL")
+                .put("enabled", true),
+        )
+
+        val decoded = BackupCodec.decode(root.toString())
+
+        assertEquals(listOf(keep), decoded.settings.customIncomeRules)
+    }
 }

@@ -22,6 +22,8 @@ object CycleCloseoutEngine {
                 context.calendarOverrides,
             ),
             scheduledWorkdayOverrides = context.incomeWorkdayOverrides,
+            // 结算预览按整周期冻结，指定日期补贴全部计入。
+            asOf = null,
         )
         return PayrollSettlementBuilder.fromIncome(
             cycle = context.cycle,
@@ -156,6 +158,8 @@ object CycleCloseoutEngine {
                 context.calendarOverrides,
             ),
             scheduledWorkdayOverrides = context.incomeWorkdayOverrides,
+            // 正式结算冻结整周期，指定日期补贴全部计入。
+            asOf = null,
         )
         val settlement = PayrollSettlementBuilder.fromIncome(
             cycle = context.cycle,

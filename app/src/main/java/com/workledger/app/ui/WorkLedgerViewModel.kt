@@ -428,6 +428,8 @@ private data class InsightCacheKey(
     val settings: UserSettings,
     val adjustments: List<IncomeAdjustment>,
     val calendarOverrides: Map<LocalDate, CalendarOverride>,
+    /** 指定日期补贴按「今天」判断是否到账，跨天必须让缓存失效。 */
+    val today: LocalDate,
 )
 
 private data class CycleInsightCacheKey(
@@ -973,6 +975,7 @@ class WorkLedgerViewModel(
                 adjustments = configured.adjustments,
                 calendarOverrides = configured.calendar.overrides
                     .associateBy(CalendarOverride::date),
+                today = navigationState.today,
             )
             val holidayPayMultipliers = userSettings.holidayPayMultipliers(
                 cacheKey.calendarOverrides,
@@ -996,6 +999,7 @@ class WorkLedgerViewModel(
                         adjustments = configured.adjustments,
                         holidayPayMultipliers = holidayPayMultipliers,
                         scheduledWorkdayOverrides = incomeWorkdayOverrides,
+                        asOf = navigationState.today,
                     )
                 }
                 insightCacheKey = cacheKey
@@ -1020,6 +1024,7 @@ class WorkLedgerViewModel(
                     adjustments = configured.adjustments,
                     holidayPayMultipliers = holidayPayMultipliers,
                     scheduledWorkdayOverrides = incomeWorkdayOverrides,
+                    asOf = navigationState.today,
                 )
                 cycleInsightCacheKey = cycleCacheKey
             }
