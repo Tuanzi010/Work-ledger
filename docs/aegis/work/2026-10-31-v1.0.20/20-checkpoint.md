@@ -485,3 +485,21 @@ Full verification passed:
 - 下一版本：`1.2.3 / 66`，按用户既定路线继续递增，只修阻断缺陷并延续每版质量门。
 
 
+
+## v1.2.3 周薪口径与表达收口 — 已完成（2026-11-18）
+
+- 源码：`1.2.3 / versionCode 66`；Room v7；备份 schema 10；CSV 17 列；包名 `com.workledger.app`。
+- 统计页周薪分层口径：顶栏「本周 … · 11 月共 N 个周期 · 周薪」，月份卡片只写周期数，消除两行重复。
+- 结算卡在周薪下带出完整 7 天范围；目标卡改显「自然月 · N 个计划日 · Xh」并补跨月分摊解释行。
+- 收入设置五处单位后缀随模式切换（周薪「/ 周」「小时 / 周」）；副标题点明按周计算。
+- 结算页与一次性收入周期选择器增加周序号（`weeklyCycleIndex`）。
+- 报表月度对比与导出文本 / 长图标注「含跨月周分摊」；月汇总改为含津贴与扣款，与总计同口径。
+- 修改周期边界且已有历史结算时弹出「周期会重新划分」确认；首次配置不打扰。
+- 新增 `ui/PayCycleCopy.kt` 统一周期文案；新增 `buildCycleInsight`；删除 `buildInsight` / `buildGoalInsight` 死代码并改写 8 处测试入口。
+- 新增 `PayCycleCopyTest`、`WeeklyProrationTest`、`WeeklyCycleIndexTest`、`IncomeCycleChangeDialogTest`、`WeeklyPayV123ScreenshotTest`、`WeeklyPayV123NarrowScreenshotTest`。
+- 修复：顶栏与月份卡片重复、目标卡副标题截断、月汇总漏计津贴与扣款、跨月周无说明、改周期无提示。
+- 质量门：700 tests / 124 suites，0 failures，0 errors，0 skipped；Lint 无问题；Debug/Release 构建成功。
+- APK：9,089,830 bytes；SHA-256 `1c659f7e5b03a72cbc36241bb984abf8016514bdc9d32c70ab17d8e3db09f9ac`；构建标识 `c6dae91a`；无 `INTERNET`，v2 签名通过。
+- 文档：`docs/RELEASE-v1.2.3.md`、`docs/QA-v1.2.3.md`、`docs/HANDOFF-v1.2.3.md`；产物：`outputs/v1.2.3`。
+- 未发布：GitHub Release `v1.2.3` 待用户确认后再发；本版报表月汇总口径变更需在发布说明中写明。
+- 下一版本：`1.2.4 / 67`，只修阻断缺陷并延续每版质量门；结算回溯周期上限继续暂缓。

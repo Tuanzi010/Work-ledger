@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -1049,13 +1050,14 @@ class MainActivitySmokeTest {
             .performScrollTo()
             .performClick()
         composeRule.onNodeWithTag("duration_display").assertTextEquals("10")
+        // 直接等按钮自身文案切换，避免全量跑时全局文本搜索偶发超时。
         composeRule.onNodeWithTag("day_editor_expand_toggle").performClick()
-        waitForText("收起")
+        waitForToggleLabel("收起")
         composeRule.waitForIdle()
         composeRule.activityRule.scenario.recreate()
         waitForTag("day_editor_sheet")
         composeRule.onNodeWithTag("duration_display").assertTextEquals("10")
-        waitForText("收起")
+        waitForToggleLabel("收起")
         composeRule.onNodeWithTag("day_editor_expand_toggle")
             .assertTextContains("收起")
         pressSystemBack()
@@ -1163,6 +1165,20 @@ class MainActivitySmokeTest {
             composeRule.onAllNodesWithText(text, substring = substring)
                 .fetchSemanticsNodes()
                 .isNotEmpty()
+        }
+    }
+
+    /**
+     * 等「展开 / 收起」按钮切到目标文案。
+     *
+     * 用 testTag + 文本的组合匹配，而不是全局搜文本：全量跑时组合树重建频繁，
+     * 全局搜索容易在某一帧落空；组合匹配同时兼容 Text 与 EditableText。
+     */
+    private fun waitForToggleLabel(label: String) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
+            composeRule.onAllNodes(
+                hasTestTag("day_editor_expand_toggle") and hasText(label),
+            ).fetchSemanticsNodes().isNotEmpty()
         }
     }
 

@@ -117,6 +117,12 @@ fun StatisticsScreen(
     val cycleLabel = statisticsCycleLabel(
         settings = state.settings,
         month = state.selectedMonth,
+        anchorDate = state.selectedDate,
+    )
+    val monthSwitcherLabel = statisticsMonthSwitcherLabel(
+        settings = state.settings,
+        month = state.selectedMonth,
+        anchorDate = state.selectedDate,
     )
     val subtitle = RootTopBarCopy.statistics(
         cycleLabel = cycleLabel,
@@ -172,7 +178,7 @@ fun StatisticsScreen(
             StatisticsMonthSwitcher(
                 month = state.selectedMonth,
                 currentMonth = YearMonth.from(state.today),
-                cycleLabel = cycleLabel,
+                cycleLabel = monthSwitcherLabel,
                 onPreviousMonth = onPreviousMonth,
                 onNextMonth = onNextMonth,
                 onToday = onToday,
@@ -220,6 +226,7 @@ fun StatisticsScreen(
             TargetCard(
                 insight = goalInsight,
                 onOpenIncomeSettings = onOpenIncomeSettings,
+                incomeMode = state.settings.incomeMode,
             )
 
             Spacer(Modifier.height(20.dp))
@@ -251,6 +258,7 @@ fun StatisticsScreen(
 private fun statisticsCycleLabel(
     settings: com.workledger.app.domain.UserSettings,
     month: YearMonth,
+    anchorDate: java.time.LocalDate,
 ): String {
     val monthlyCycle = settings.payCycleFor(month)
     if (settings.incomeMode != com.workledger.app.domain.IncomeMode.WEEKLY) {
@@ -261,13 +269,43 @@ private fun statisticsCycleLabel(
         end = month.atEndOfMonth(),
     )
     if (cycles.isEmpty()) return monthlyCycle.label
-    fun LocalDate.shortLabel(): String = if (year == month.year) {
-        "${monthValue}/${dayOfMonth}"
-    } else {
-        "${year}/${monthValue}/${dayOfMonth}"
+    return PayCycleCopy.statisticsLabel(
+        mode = settings.incomeMode,
+        month = month,
+        currentCycle = settings.payCycleContaining(anchorDate),
+        cyclesInMonth = cycles.size,
+    )
+}
+
+/**
+ * 月份切换器下面那行：周薪只写本月周期数，其它模式写工资周期范围。
+ * 与顶栏分工，避免两行重复同一句。
+ */
+private fun statisticsMonthSwitcherLabel(
+    settings: com.workledger.app.domain.UserSettings,
+    month: YearMonth,
+    anchorDate: java.time.LocalDate,
+): String {
+    val monthlyCycle = settings.payCycleFor(month)
+    if (settings.incomeMode != com.workledger.app.domain.IncomeMode.WEEKLY) {
+        return PayCycleCopy.monthSwitcherLabel(
+            mode = settings.incomeMode,
+            month = month,
+            currentCycle = monthlyCycle,
+            cyclesInMonth = 1,
+        )
     }
-    return "${cycles.first().start.shortLabel()}–${cycles.last().end.shortLabel()}" +
-        " · ${cycles.size} 个周期"
+    val cycles = settings.payCycleSchedule().cyclesOverlapping(
+        start = month.atDay(1),
+        end = month.atEndOfMonth(),
+    )
+    if (cycles.isEmpty()) return monthlyCycle.label
+    return PayCycleCopy.monthSwitcherLabel(
+        mode = settings.incomeMode,
+        month = month,
+        currentCycle = settings.payCycleContaining(anchorDate),
+        cyclesInMonth = cycles.size,
+    )
 }
 
 /**
@@ -416,9 +454,11 @@ private fun StatisticsMonthSwitcher(
                     color = IosLabel,
                 )
                 Text(
-                    text = "工资周期 $cycleLabel",
+                    text = cycleLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = IosSecondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (month != currentMonth) {
@@ -857,12 +897,20 @@ private fun TrendBar(
 private fun TargetCard(
     insight: MonthInsight,
     onOpenIncomeSettings: () -> Unit,
+    incomeMode: com.workledger.app.domain.IncomeMode = com.workledger.app.domain.IncomeMode.MONTHLY,
 ) {
     val incomeTarget = insight.targetIncomeCents
     val minutesTarget = insight.targetMinutes
     val hasTarget = incomeTarget > 0 || minutesTarget > 0
     val plannedMinutes = insight.plannedMinutes
     val goalRange = insight.goalRange
+    val prorationHint = if (
+        goalRange.mode == com.workledger.app.domain.GoalPeriodMode.NATURAL_MONTH
+    ) {
+        PayCycleCopy.crossMonthProrationHint(incomeMode)
+    } else {
+        null
+    }
 
     IosGroup(modifier = Modifier.testTag("statistics_targets")) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -883,9 +931,16 @@ private fun TargetCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${goalRange.periodLabel} · ${insight.plannedDays} 个计划日 · ${
-                            WorkLedgerMath.formatHoursWithUnit(plannedMinutes)
-                        } 计划",
+                        text = PayCycleCopy.goalSubtitle(
+                            mode = incomeMode,
+                            isNaturalMonth = goalRange.mode ==
+                                com.workledger.app.domain.GoalPeriodMode.NATURAL_MONTH,
+                            periodLabel = goalRange.periodLabel,
+                            plannedDays = insight.plannedDays,
+                            plannedHours = WorkLedgerMath.formatHoursWithUnit(
+                                plannedMinutes,
+                            ),
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = IosSecondaryLabel,
                         maxLines = 1,
@@ -956,6 +1011,17 @@ private fun TargetCard(
                 text = "填写收入与工时目标后显示完成度",
                     style = MaterialTheme.typography.labelSmall,
                     color = IosTertiaryLabel,
+                )
+            }
+            if (prorationHint != null) {
+                Spacer(Modifier.height(9.dp))
+                Text(
+                    text = prorationHint,
+                    modifier = Modifier.testTag("statistics_proration_hint"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IosTertiaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

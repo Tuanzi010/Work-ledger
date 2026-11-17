@@ -85,6 +85,9 @@ fun CycleCloseoutScreen(
     onRecordActual: (Long, LocalDate, String) -> Unit,
     onSelectCycle: (com.workledger.app.domain.PayCycle) -> Unit = {},
     onExport: (com.workledger.app.domain.CycleCloseout) -> Unit = {},
+    incomeMode: com.workledger.app.domain.IncomeMode =
+        com.workledger.app.domain.IncomeMode.MONTHLY,
+    weekStartsOn: java.time.DayOfWeek = java.time.DayOfWeek.MONDAY,
 ) {
     if (screen == null) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -181,6 +184,14 @@ fun CycleCloseoutScreen(
         WorkLedgerTopBar(
             title = "工资结算",
             subtitle = buildString {
+                if (incomeMode == com.workledger.app.domain.IncomeMode.WEEKLY) {
+                    append(
+                        "第 ${com.workledger.app.domain.weeklyCycleIndex(
+                            screen.cycle,
+                            weekStartsOn,
+                        )} 周 · ",
+                    )
+                }
                 append(screen.cycle.label)
                 snapshot?.incomeMode?.let { append(" · ${it.label}") }
             },

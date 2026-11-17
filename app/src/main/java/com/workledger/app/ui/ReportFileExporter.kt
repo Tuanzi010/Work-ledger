@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import com.workledger.app.domain.ReportExport
+import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.WorkReport
 import java.io.ByteArrayOutputStream
 
@@ -14,8 +15,10 @@ object ReportFileExporter {
     fun createPdf(
         report: WorkReport,
         profileName: String,
+        incomeMode: IncomeMode = IncomeMode.HOURLY,
     ): ByteArray {
-        val lines = ReportExport.plainText(report, profileName).lineSequence().toList()
+        val lines = ReportExport.plainText(report, profileName, incomeMode)
+            .lineSequence().toList()
         val document = PdfDocument()
         val pageWidth = 595
         val pageHeight = 842
@@ -82,8 +85,10 @@ object ReportFileExporter {
     fun createLongImage(
         report: WorkReport,
         profileName: String,
+        incomeMode: IncomeMode = IncomeMode.HOURLY,
     ): ByteArray {
-        val allLines = ReportExport.plainText(report, profileName).lineSequence().toList()
+        val allLines = ReportExport.plainText(report, profileName, incomeMode)
+            .lineSequence().toList()
         val detailIndex = allLines.indexOf("【每日明细】")
         val sourceLines = if (detailIndex > 0) {
             buildList {

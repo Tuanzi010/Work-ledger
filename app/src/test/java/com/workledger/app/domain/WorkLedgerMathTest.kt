@@ -200,11 +200,13 @@ class WorkLedgerMathTest {
             DayOfWeek.FRIDAY,
         )
 
-        val insight = WorkLedgerMath.buildInsight(
+        val insight = WorkLedgerMath.buildMonthlyInsight(
             month = YearMonth.of(2026, 10),
             days = days,
-            standardMinutes = 480,
-            workdays = weekdays,
+            settings = UserSettings(
+                standardMinutes = 480,
+                workdays = weekdays,
+            ),
         )
 
         assertEquals(1320, insight.summary.totalMinutes)

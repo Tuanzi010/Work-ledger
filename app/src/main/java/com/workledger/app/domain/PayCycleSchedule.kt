@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
 /**
@@ -117,3 +118,48 @@ data class WeeklyPayCalculation(
     val derivedHourlyRateCents: Int,
     val income: IncomeSummary,
 )
+
+/**
+ * 周薪周期在「起始日所在年份」内的序号，从 1 开始。
+ *
+ * 不套用 ISO 周：ISO 周固定以周一为首日，当用户把周起始日改成周日时，
+ * 编号会和日历上看到的周错位。这里直接按 `weekStartsOn` 数该年第一个周期。
+ * 跨年周（如 12/29–1/4）归入起始日所在年份。
+ */
+fun weeklyCycleIndex(cycle: PayCycle, weekStartsOn: DayOfWeek): Int {
+    val schedule = WeeklyPayCycleSchedule(weekStartsOn)
+    val year = cycle.start.year
+    val firstCycleStart = firstCycleStartInYear(year, schedule)
+    val weeks = ChronoUnit.WEEKS.between(firstCycleStart, cycle.start)
+    return weeks.toInt() + 1
+}
+
+/** 该年第一个「起始日落在本年」的周期起点。 */
+private fun firstCycleStartInYear(
+    year: Int,
+    schedule: WeeklyPayCycleSchedule,
+): LocalDate {
+    val newYear = LocalDate.of(year, 1, 1)
+    val candidate = schedule.cycleContaining(newYear).start
+    return if (candidate.isBefore(newYear)) candidate.plusWeeks(1) else candidate
+}
+
+/** 该年最后一个周薪周期的序号，用于校验连续性与总数展示。 */
+fun weeklyCycleCountInYear(year: Int, weekStartsOn: DayOfWeek): Int {
+    val schedule = WeeklyPayCycleSchedule(weekStartsOn)
+    val endOfYear = LocalDate.of(year, 12, 31)
+    val candidate = schedule.cycleContaining(endOfYear).start
+    val lastCycleStart = if (candidate.year > year) {
+        candidate.minusWeeks(1)
+    } else {
+        candidate
+    }
+    return weeklyCycleIndex(
+        PayCycle(
+            startMonth = YearMonth.from(lastCycleStart),
+            start = lastCycleStart,
+            end = lastCycleStart.plusDays(6),
+        ),
+        weekStartsOn,
+    )
+}

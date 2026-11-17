@@ -1013,14 +1013,11 @@ class WorkLedgerViewModel(
             }
             val cycleCacheKey = CycleInsightCacheKey(cacheKey, selectedCycle)
             if (cycleCacheKey != cycleInsightCacheKey) {
-                cycleInsightCache = WorkLedgerMath.buildPeriodInsight(
+                cycleInsightCache = WorkLedgerMath.buildCycleInsight(
                     month = month,
-                    start = selectedCycle.start,
-                    end = selectedCycle.end,
+                    anchorDate = date,
                     days = actualHistory,
                     settings = userSettings,
-                    cycle = selectedCycle,
-                    goalRange = GoalRange.payCycle(selectedCycle),
                     adjustments = configured.adjustments,
                     holidayPayMultipliers = holidayPayMultipliers,
                     scheduledWorkdayOverrides = incomeWorkdayOverrides,

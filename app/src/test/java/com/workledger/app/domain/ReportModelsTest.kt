@@ -83,7 +83,12 @@ class ReportModelsTest {
         assertEquals(3_000L, report.fixedDeductionCents)
         assertEquals(153_500L, report.expectedPayCents)
         assertEquals(1, report.monthlyRows.size)
-        assertEquals(95_000L, report.monthlyRows.single().estimatedIncomeCents)
+        // 月汇总自 v1.2.3 起与总计同口径：含津贴、一次性收入与扣款。
+        assertEquals(153_500L, report.monthlyRows.single().estimatedIncomeCents)
+        assertEquals(
+            report.expectedPayCents,
+            report.monthlyRows.sumOf { it.estimatedIncomeCents },
+        )
     }
 
     @Test
@@ -328,6 +333,96 @@ class ReportModelsTest {
         )
         assertEquals(36_540_000L, report.dayIncomeCents)
         assertEquals(report.dayIncomeCents, report.expectedPayCents)
+    }
+
+    @Test
+    fun monthlyRowsSumMatchesTotalForAllIncomeModes() {
+        val records = listOf(
+            workDay(LocalDate.of(2026, 10, 5), 540),
+            workDay(LocalDate.of(2026, 10, 6), 480),
+            workDay(LocalDate.of(2026, 11, 3), 480),
+            workDay(LocalDate.of(2026, 11, 4), 600),
+            workDay(LocalDate.of(2026, 12, 1), 480),
+        )
+        val cycles = listOf(
+            PayCycle.forMonth(YearMonth.of(2026, 10), 1, 31),
+            PayCycle.forMonth(YearMonth.of(2026, 11), 1, 30),
+            PayCycle.forMonth(YearMonth.of(2026, 12), 1, 31),
+        )
+        val adjustments = listOf(
+            IncomeAdjustment(
+                cycleStart = cycles[1].start,
+                cycleEnd = cycles[1].end,
+                type = IncomeAdjustmentType.BONUS,
+                amountCents = 30_000,
+            ),
+        )
+        val modes = listOf(
+            IncomeMode.HOURLY,
+            IncomeMode.DAILY,
+            IncomeMode.MONTHLY,
+            IncomeMode.WEEKLY,
+        )
+
+        modes.forEach { mode ->
+            val report = ReportMath.build(
+                records = records,
+                settings = settings.copy(
+                    incomeMode = mode,
+                    dailySalaryCents = 40_000,
+                    monthlySalaryCents = 800_000,
+                    weeklySalaryCents = 200_000,
+                    weekStartsOn = java.time.DayOfWeek.MONDAY,
+                ),
+                adjustments = adjustments,
+                start = LocalDate.of(2026, 10, 1),
+                end = LocalDate.of(2026, 12, 31),
+                generatedOn = LocalDate.of(2026, 12, 31),
+            )
+
+            val monthSum = report.monthlyRows.sumOf { it.estimatedIncomeCents }
+            val tolerance = 1L * report.monthlyRows.size
+            assertTrue(
+                "$mode 月汇总 $monthSum 与总计 ${report.expectedPayCents} 偏差超限",
+                kotlin.math.abs(monthSum - report.expectedPayCents) <= tolerance,
+            )
+            assertTrue(
+                "$mode 月汇总不应含 0 以外的负值",
+                report.monthlyRows.all { it.estimatedIncomeCents >= 0L },
+            )
+        }
+    }
+
+    @Test
+    fun oneTimeIncomeLandsInCycleStartMonthOnly() {
+        val records = listOf(workDay(LocalDate.of(2026, 10, 5), 480))
+        val cycle = PayCycle.forMonth(YearMonth.of(2026, 10), 1, 31)
+        val report = ReportMath.build(
+            records = records,
+            settings = settings.copy(
+                fixedAllowanceCents = 0,
+                attendanceBonusCents = 0,
+                mealAllowanceCents = 0,
+                transportAllowanceCents = 0,
+                deductionCents = 0,
+            ),
+            adjustments = listOf(
+                IncomeAdjustment(
+                    cycleStart = cycle.start,
+                    cycleEnd = cycle.end,
+                    type = IncomeAdjustmentType.BONUS,
+                    amountCents = 50_000,
+                ),
+            ),
+            start = LocalDate.of(2026, 10, 1),
+            end = LocalDate.of(2026, 11, 30),
+            generatedOn = LocalDate.of(2026, 11, 30),
+        )
+
+        val october = report.monthlyRows.first { it.month.monthValue == 10 }
+        val november = report.monthlyRows.first { it.month.monthValue == 11 }
+        assertEquals(50_000L + report.dailyRows.single().incomeCents, october.estimatedIncomeCents)
+        assertEquals(0L, november.estimatedIncomeCents)
     }
     private fun workDay(
         date: LocalDate,

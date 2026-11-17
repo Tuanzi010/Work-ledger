@@ -27,6 +27,7 @@ object ReportExport {
     fun plainText(
         report: WorkReport,
         profileName: String,
+        incomeMode: IncomeMode = IncomeMode.HOURLY,
     ): String = buildList {
         add(ReportExport.title(report))
         add("工作档案：$profileName")
@@ -57,13 +58,19 @@ object ReportExport {
         add("范围内完整工资周期：${report.fullCycleCount} 个")
         add("")
         add("【月度对比】")
+        val prorationTag = if (incomeMode == IncomeMode.WEEKLY) {
+            "（含跨月周分摊）"
+        } else {
+            ""
+        }
         report.monthlyRows.forEach { row ->
             add(
                 "${row.month.year}-${"%02d".format(Locale.ROOT, row.month.monthValue)}  " +
                     "${WorkLedgerMath.formatHoursWithUnit(row.totalMinutes)}  " +
                     "出勤 ${row.workingDays} 天  " +
                     "请假 ${row.leaveDays} 天  " +
-                    "逐日收入 ${WorkLedgerMath.formatMoney(row.estimatedIncomeCents)}",
+                    "逐日收入 ${WorkLedgerMath.formatMoney(row.estimatedIncomeCents)}" +
+                    prorationTag,
             )
         }
         add("")

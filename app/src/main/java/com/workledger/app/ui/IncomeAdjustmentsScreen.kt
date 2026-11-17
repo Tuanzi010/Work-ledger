@@ -48,6 +48,7 @@ import com.workledger.app.domain.IncomeAdjustmentType
 import com.workledger.app.domain.PayCycle
 import com.workledger.app.domain.UserSettings
 import com.workledger.app.domain.WorkLedgerMath
+import com.workledger.app.domain.weeklyCycleIndex
 import com.workledger.app.ui.theme.ElevatedBackground
 import com.workledger.app.ui.theme.IosBlue
 import com.workledger.app.ui.theme.IosBlueSoft
@@ -141,11 +142,15 @@ fun IncomeAdjustmentsScreen(
         ) {
             PayCyclePicker(
                 cycle = cycle,
-                title = if (settings.incomeMode == IncomeMode.WEEKLY) {
-                    "周薪结算周期"
-                } else {
-                    "${cycle.startMonth.year}年${cycle.startMonth.monthValue}月工资周期"
-                },
+                title = PayCycleCopy.cycleTitle(
+                    mode = settings.incomeMode,
+                    cycle = cycle,
+                    weeklyIndex = if (settings.incomeMode == IncomeMode.WEEKLY) {
+                        weeklyCycleIndex(cycle, settings.weekStartsOn)
+                    } else {
+                        null
+                    },
+                ),
                 onPrevious = {
                     selectCycle(
                         if (settings.incomeMode == IncomeMode.WEEKLY) {

@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -15,7 +16,7 @@ class GoalPeriodTest {
             payCycleEndDay = 25,
             monthlyTargetMinutes = 1_200,
         )
-        val result = WorkLedgerMath.buildGoalInsight(
+        val result = WorkLedgerMath.buildMonthlyInsight(
             month = YearMonth.of(2026, 11),
             days = listOf(
                 day(2026, 10, 26, 60),
@@ -41,8 +42,9 @@ class GoalPeriodTest {
             payCycleEndDay = 25,
             monthlyTargetMinutes = 320,
         )
-        val result = WorkLedgerMath.buildGoalInsight(
+        val result = WorkLedgerMath.buildCycleInsight(
             month = YearMonth.of(2026, 11),
+            anchorDate = LocalDate.of(2026, 11, 1),
             days = listOf(
                 day(2026, 11, 25, 30),
                 day(2026, 11, 26, 120),
@@ -107,13 +109,14 @@ class GoalPeriodTest {
 
         for (monthNumber in 1..12) {
             val month = YearMonth.of(2026, monthNumber)
-            val natural = WorkLedgerMath.buildGoalInsight(
+            val natural = WorkLedgerMath.buildMonthlyInsight(
                 month = month,
                 days = records,
                 settings = naturalSettings,
             )
-            val cycle = WorkLedgerMath.buildGoalInsight(
+            val cycle = WorkLedgerMath.buildCycleInsight(
                 month = month,
+                anchorDate = month.atDay(1),
                 days = records,
                 settings = cycleSettings,
             )
@@ -146,6 +149,66 @@ class GoalPeriodTest {
             GoalPeriodMode.PAY_CYCLE,
             GoalPeriodMode.fromStored("PAY_CYCLE"),
         )
+    }
+
+    /**
+     * 周薪的周期必须跟着「所选日期」走，而不是「该月 1 日所在周」。
+     *
+     * 这条用例固定住线上语义：用户在 11 月查看 10/28 这天时，
+     * 结算范围应是 10/26–11/01，而不是 11/02–11/08。
+     */
+    @Test
+    fun weeklyPayCycleFollowsAnchorNotMonthFirstDay() {
+        val weeklySettings = UserSettings(
+            incomeMode = IncomeMode.WEEKLY,
+            weeklySalaryCents = 700_000,
+            weekStartsOn = DayOfWeek.MONDAY,
+            goalPeriodMode = GoalPeriodMode.PAY_CYCLE,
+            standardMinutes = 480,
+        )
+        val month = YearMonth.of(2026, 11)
+
+        val inNovember = WorkLedgerMath.buildCycleInsight(
+            month = month,
+            anchorDate = LocalDate.of(2026, 11, 2),
+            days = emptyList(),
+            settings = weeklySettings,
+        )
+        assertEquals(LocalDate.of(2026, 11, 2), inNovember.goalRange.startDate)
+        assertEquals(LocalDate.of(2026, 11, 8), inNovember.goalRange.endDate)
+
+        // 同一月份参数，锚点落在跨月周（10/26–11/01）时必须跟锚点走。
+        val crossMonth = WorkLedgerMath.buildCycleInsight(
+            month = month,
+            anchorDate = LocalDate.of(2026, 10, 28),
+            days = emptyList(),
+            settings = weeklySettings,
+        )
+        assertEquals(LocalDate.of(2026, 10, 26), crossMonth.goalRange.startDate)
+        assertEquals(LocalDate.of(2026, 11, 1), crossMonth.goalRange.endDate)
+        assertFalse(
+            "周薪不应回退到月首所在周",
+            crossMonth.goalRange.startDate == LocalDate.of(2026, 11, 2),
+        )
+    }
+
+    @Test
+    fun monthlyPayCycleStillUsesMonthBoundaryRegardlessOfAnchor() {
+        val monthlySettings = UserSettings(
+            incomeMode = IncomeMode.MONTHLY,
+            monthlySalaryCents = 800_000,
+            payCycleStartDay = 1,
+            payCycleEndDay = 31,
+            goalPeriodMode = GoalPeriodMode.PAY_CYCLE,
+        )
+        val result = WorkLedgerMath.buildCycleInsight(
+            month = YearMonth.of(2026, 11),
+            anchorDate = LocalDate.of(2026, 11, 20),
+            days = emptyList(),
+            settings = monthlySettings,
+        )
+        assertEquals(LocalDate.of(2026, 11, 1), result.goalRange.startDate)
+        assertEquals(LocalDate.of(2026, 11, 30), result.goalRange.endDate)
     }
 
     private fun day(year: Int, month: Int, day: Int, minutes: Int): WorkDay = WorkDay(

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://t.me/DimensionID"><img src="https://img.shields.io/badge/Telegram-DimensionID-26A5E4?logo=telegram&logoColor=white" alt="Telegram" /></a>
-  <img src="https://img.shields.io/badge/Version-v1.2.2-2F80ED" alt="Version v1.2.2" />
+  <img src="https://img.shields.io/badge/Version-v1.2.3-2F80ED" alt="Version v1.2.3" />
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2EA44F" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Network-Offline-6B7280" alt="Offline" />
@@ -122,17 +122,17 @@
 
 ## 下载
 
-当前源码版本：**v1.2.2（versionCode 65）**
+当前源码版本：**v1.2.3（versionCode 66）**
 
 | 文件 | 说明 |
 | --- | --- |
-| `记一笔-v1.2.2.apk` | 可直接安装的本地签名 Release APK |
-| `记一笔-v1.2.2-工程源码.zip` | 对应本仓库的完整源码与文档快照 |
-| `记一笔-v1.2.2-校验值.txt` | APK、源码 ZIP 与关键截图的 SHA-256 |
+| `记一笔-v1.2.3.apk` | 可直接安装的本地签名 Release APK |
+| `记一笔-v1.2.3-工程源码.zip` | 对应本仓库的完整源码与文档快照 |
+| `记一笔-v1.2.3-校验值.txt` | APK、源码 ZIP 与关键截图的 SHA-256 |
 
-APK SHA-256：`141a1fd56e946744547cdeab5ae6ef831a379891a5db847bb0bbae8dd8012d03`
+APK SHA-256：`1c659f7e5b03a72cbc36241bb984abf8016514bdc9d32c70ab17d8e3db09f9ac`
 
-源码 ZIP SHA-256：见 `记一笔-v1.2.2-校验值.txt`。
+源码 ZIP SHA-256：见 `记一笔-v1.2.3-校验值.txt`。
 
 > 当前 APK 使用项目现有本地签名配置构建，不是应用商店正式分发签名。
 
@@ -169,9 +169,9 @@ cd Work-ledger
 ## 项目文档
 
 - [完整开发记录与版本历史](docs/README-FULL.md)
-- [v1.2.2 发布说明](docs/RELEASE-v1.2.2.md)
-- [v1.2.2 QA 清单](docs/QA-v1.2.2.md)
-- [v1.2.2 交接记录](docs/HANDOFF-v1.2.2.md)
+- [v1.2.3 发布说明](docs/RELEASE-v1.2.3.md)
+- [v1.2.3 QA 清单](docs/QA-v1.2.3.md)
+- [v1.2.3 交接记录](docs/HANDOFF-v1.2.3.md)
 - [v1.2.0 全量功能与修复交接](docs/HANDOFF-FULL-v1.2.0.md)
 - [当前断点与发布检查点](docs/aegis/work/2026-10-31-v1.0.20/20-checkpoint.md)
 - [MIT 许可证](LICENSE)

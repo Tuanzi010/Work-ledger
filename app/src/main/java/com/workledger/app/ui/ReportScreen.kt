@@ -299,6 +299,7 @@ fun ReportScreen(
             ReportMonthlyCard(
                 rows = report.monthlyRows,
                 maxMinutes = report.monthlyRows.maxOfOrNull { it.totalMinutes } ?: 0,
+                prorationTag = PayCycleCopy.prorationTag(state.settings.incomeMode),
             )
 
             Spacer(Modifier.height(WorkLedgerTokens.SectionGap))
@@ -779,8 +780,22 @@ private fun ReportMoneyLine(
 private fun ReportMonthlyCard(
     rows: List<ReportMonthRow>,
     maxMinutes: Int,
+    prorationTag: String? = null,
 ) {
-    IosGroup {
+    IosGroup(modifier = Modifier.testTag("report_monthly_card")) {
+        if (prorationTag != null) {
+            Text(
+                text = prorationTag,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("report_proration_tag")
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = IosTertiaryLabel,
+                maxLines = 1,
+            )
+            ReportDivider()
+        }
         if (rows.isEmpty()) {
             Text(
                 text = "暂无月度数据",

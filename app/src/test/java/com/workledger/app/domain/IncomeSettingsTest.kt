@@ -557,8 +557,9 @@ class IncomeSettingsTest {
             payCycleStartDay = 26,
             payCycleEndDay = 25,
         )
-        val insight = WorkLedgerMath.buildInsight(
+        val insight = WorkLedgerMath.buildCycleInsight(
             month = YearMonth.of(2026, 10),
+            anchorDate = LocalDate.of(2026, 10, 1),
             days = listOf(workDay(LocalDate.of(2026, 10, 29), totalMinutes = 480)),
             settings = settings,
         )

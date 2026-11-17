@@ -50,8 +50,9 @@ class IncomeAuditTest {
         }
 
         (1..12).forEach { month ->
-            val insight = WorkLedgerMath.buildInsight(
+            val insight = WorkLedgerMath.buildCycleInsight(
                 month = YearMonth.of(year, month),
+                anchorDate = LocalDate.of(year, month, 1),
                 days = records,
                 settings = settings,
                 adjustments = adjustments,
@@ -94,13 +95,15 @@ class IncomeAuditTest {
         )
         val januaryCycleDay = workingDay(LocalDate.of(2027, 1, 31), 7 * 60)
 
-        val december = WorkLedgerMath.buildInsight(
+        val december = WorkLedgerMath.buildCycleInsight(
             month = YearMonth.of(2026, 12),
+            anchorDate = LocalDate.of(2026, 12, 1),
             days = decemberCycleDays + januaryCycleDay,
             settings = cycleSettings,
         )
-        val january = WorkLedgerMath.buildInsight(
+        val january = WorkLedgerMath.buildCycleInsight(
             month = YearMonth.of(2027, 1),
+            anchorDate = LocalDate.of(2027, 1, 1),
             days = decemberCycleDays + januaryCycleDay,
             settings = cycleSettings,
         )

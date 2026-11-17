@@ -3,6 +3,8 @@ package com.workledger.app.domain
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 data class ReportDayRow(
     val date: LocalDate,
@@ -222,12 +224,14 @@ object ReportMath {
         }
 
         val monthlyRows = buildMonthlyRows(
-            records = recordsInRange,
+            records = records,
             settings = settings,
+            adjustments = adjustments,
             start = safeStart,
             end = safeEnd,
             holidayPayMultipliers = holidayPayMultipliers,
             scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = generatedOn,
         )
         val expectedPay = (
             dayIncome +
@@ -263,11 +267,32 @@ object ReportMath {
     private fun buildMonthlyRows(
         records: Collection<WorkDay>,
         settings: UserSettings,
+        adjustments: Collection<IncomeAdjustment>,
         start: LocalDate,
         end: LocalDate,
         holidayPayMultipliers: Map<LocalDate, Int>,
         scheduledWorkdayOverrides: Map<LocalDate, Boolean>,
+        asOf: LocalDate,
     ): List<ReportMonthRow> {
+        // 与报告总计同口径：只有完整落在查询范围内的工资周期才计入津贴与扣款。
+        val coveredCycles = mutableListOf<Pair<PayCycle, IncomeSummary>>()
+        var cycleCursor = start
+        while (!cycleCursor.isAfter(end)) {
+            val cycle = settings.payCycleContaining(cycleCursor)
+            if (!cycle.start.isBefore(start) && !cycle.end.isAfter(end)) {
+                coveredCycles += cycle to WorkLedgerMath.calculateIncomeForSettings(
+                    days = records,
+                    settings = settings,
+                    cycle = cycle,
+                    adjustments = adjustments.toList(),
+                    holidayPayMultipliers = holidayPayMultipliers,
+                    scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+                    asOf = asOf,
+                )
+            }
+            cycleCursor = cycle.end.plusDays(1)
+        }
+
         val rows = mutableListOf<ReportMonthRow>()
         var month = YearMonth.from(start)
         val lastMonth = YearMonth.from(end)
@@ -282,7 +307,7 @@ object ReportMath {
                 standardMinutes = settings.standardMinutes,
                 workdays = settings.workdays,
             )
-            val monthIncome = monthDays.sumOf { day ->
+            val dayIncome = monthDays.sumOf { day ->
                 val cycle = settings.payCycleContaining(day.date)
                 val plannedDayCount = WorkLedgerMath.plannedDays(
                     start = cycle.start,
@@ -300,6 +325,42 @@ object ReportMath {
                     isScheduledWorkday = scheduledWorkday,
                 ).totalPayCents
             }
+            val cycleExtras = coveredCycles.sumOf { (cycle, income) ->
+                val overlapStart = maxOf(cycle.start, monthStart)
+                val overlapEnd = minOf(cycle.end, monthEnd)
+                if (overlapEnd.isBefore(overlapStart)) return@sumOf 0L
+                val overlapDays = ChronoUnit.DAYS.between(
+                    overlapStart,
+                    overlapEnd,
+                ).toInt() + 1
+                val cycleDays = ChronoUnit.DAYS.between(
+                    cycle.start,
+                    cycle.end,
+                ).toInt() + 1
+                val allowance = prorateByDays(
+                    income.allowancePayCents,
+                    overlapDays,
+                    cycleDays,
+                )
+                val deduction = prorateByDays(
+                    income.deductionCents + income.customDeductionCents,
+                    overlapDays,
+                    cycleDays,
+                )
+                val oneTimeDeduction = prorateByDays(
+                    income.oneTimeDeductionCents,
+                    overlapDays,
+                    cycleDays,
+                )
+                // 一次性收入按周期起始日归属月份，不随天数拆分。
+                val oneTimeIncome = if (YearMonth.from(cycle.start) == month) {
+                    income.oneTimeIncomeCents
+                } else {
+                    0L
+                }
+                allowance + oneTimeIncome - deduction - oneTimeDeduction
+            }
+            val monthIncome = (dayIncome + cycleExtras).coerceAtLeast(0L)
             rows += ReportMonthRow(
                 month = month,
                 totalMinutes = monthSummary.totalMinutes,
@@ -310,5 +371,15 @@ object ReportMath {
             month = month.plusMonths(1)
         }
         return rows
+    }
+
+    /** 按落在当前月份的天数分摊周期级金额，四舍五入到分。 */
+    private fun prorateByDays(amountCents: Long, partDays: Int, wholeDays: Int): Long {
+        if (amountCents <= 0L || partDays <= 0 || wholeDays <= 0) return 0L
+        if (partDays >= wholeDays) return amountCents
+        return BigDecimal.valueOf(amountCents)
+            .multiply(BigDecimal.valueOf(partDays.toLong()))
+            .divide(BigDecimal.valueOf(wholeDays.toLong()), 0, RoundingMode.HALF_UP)
+            .toLong()
     }
 }

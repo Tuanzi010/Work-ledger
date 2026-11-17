@@ -1105,6 +1105,10 @@ object WorkLedgerMath {
                 segmentStart,
                 segmentEnd,
             ).toInt() + 1
+            // 周薪的全勤奖以「整周」为判定单位：只要这一周有请假，整周的
+            // 全勤奖都不发。金额再按落在当前范围内的天数分摊，所以跨月周
+            // 会把同一笔全勤奖切成两段（例如 10/28–11/3 分成 4 天 + 3 天）。
+            // 完整周期时 cycleShareDays = 7，分摊结果等于全额。
             if (weekHasAttendance) {
                 fixedAllowanceCents += prorateCycleAmount(
                     amountCents = settings.fixedAllowanceCents.toLong()
@@ -1380,61 +1384,6 @@ object WorkLedgerMath {
             .toLong()
     }
 
-    fun buildInsight(
-        month: YearMonth,
-        days: Collection<WorkDay>,
-        standardMinutes: Int,
-        workdays: Set<DayOfWeek>,
-        hourlyRateCents: Int = 0,
-        workdayOvertimeMultiplierBp: Int = 150,
-        offdayOvertimeMultiplierBp: Int = 200,
-        adjustments: List<IncomeAdjustment> = emptyList(),
-        holidayPayMultipliers: Map<LocalDate, Int> = emptyMap(),
-    ): MonthInsight {
-        return buildPeriodInsight(
-            month = month,
-            start = month.atDay(1),
-            end = month.atEndOfMonth(),
-            days = days,
-            settings = UserSettings(
-                standardMinutes = standardMinutes,
-                workdays = workdays,
-                hourlyRateCents = hourlyRateCents,
-                workdayOvertimeMultiplierBp = workdayOvertimeMultiplierBp,
-                offdayOvertimeMultiplierBp = offdayOvertimeMultiplierBp,
-            ),
-            goalRange = GoalRange.naturalMonth(month),
-            adjustments = adjustments,
-            holidayPayMultipliers = holidayPayMultipliers,
-        )
-    }
-
-    fun buildInsight(
-        month: YearMonth,
-        days: Collection<WorkDay>,
-        settings: UserSettings,
-        adjustments: List<IncomeAdjustment> = emptyList(),
-        holidayPayMultipliers: Map<LocalDate, Int> =
-            settings.holidayPayMultipliers(),
-        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
-        asOf: LocalDate? = null,
-    ): MonthInsight {
-        val cycle = settings.payCycleFor(month)
-        return buildPeriodInsight(
-            month = month,
-            start = cycle.start,
-            end = cycle.end,
-            days = days,
-            settings = settings,
-            cycle = cycle,
-            goalRange = GoalRange.payCycle(cycle),
-            adjustments = adjustments,
-            holidayPayMultipliers = holidayPayMultipliers,
-            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
-            asOf = asOf,
-        )
-    }
-
     fun buildMonthlyInsight(
         month: YearMonth,
         days: Collection<WorkDay>,
@@ -1459,8 +1408,16 @@ object WorkLedgerMath {
         )
     }
 
-    fun buildGoalInsight(
+    /**
+     * 工资周期选取的唯一权威。
+     *
+     * 周薪按 [anchorDate] 所在的 7 天周（用户可能正在看月中某一天）；
+     * 其它模式按 [month] 的工资周期。生产代码与测试都必须经过这里，
+     * 避免出现「月首所在周」与「所选日期所在周」两套口径。
+     */
+    fun buildCycleInsight(
         month: YearMonth,
+        anchorDate: LocalDate,
         days: Collection<WorkDay>,
         settings: UserSettings,
         adjustments: List<IncomeAdjustment> = emptyList(),
@@ -1468,21 +1425,20 @@ object WorkLedgerMath {
             settings.holidayPayMultipliers(),
         scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
         asOf: LocalDate? = null,
-    ): MonthInsight = when (settings.goalPeriodMode) {
-        GoalPeriodMode.NATURAL_MONTH -> buildMonthlyInsight(
+    ): MonthInsight {
+        val cycle = if (settings.incomeMode == IncomeMode.WEEKLY) {
+            settings.payCycleContaining(anchorDate)
+        } else {
+            settings.payCycleFor(month)
+        }
+        return buildPeriodInsight(
             month = month,
+            start = cycle.start,
+            end = cycle.end,
             days = days,
             settings = settings,
-            adjustments = adjustments,
-            holidayPayMultipliers = holidayPayMultipliers,
-            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
-            asOf = asOf,
-        )
-
-        GoalPeriodMode.PAY_CYCLE -> buildInsight(
-            month = month,
-            days = days,
-            settings = settings,
+            cycle = cycle,
+            goalRange = GoalRange.payCycle(cycle),
             adjustments = adjustments,
             holidayPayMultipliers = holidayPayMultipliers,
             scheduledWorkdayOverrides = scheduledWorkdayOverrides,

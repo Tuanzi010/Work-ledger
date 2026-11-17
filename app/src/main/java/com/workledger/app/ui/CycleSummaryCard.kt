@@ -111,7 +111,10 @@ fun CycleSummaryCard(
     val headlineLabel = if (snapshot?.actualPayCents != null) {
         "实发"
     } else {
-        "本周期预计应发"
+        PayCycleCopy.expectedPayLabel(
+            mode = state.settings.incomeMode,
+            cycle = forecast.cycle,
+        )
     }
     val summary = if (snapshot?.actualPayCents != null) {
         "应发 ${WorkLedgerMath.formatMoney(snapshot.expectedPayCents)} · " +

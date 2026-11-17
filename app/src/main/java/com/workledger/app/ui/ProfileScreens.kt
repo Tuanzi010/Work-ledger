@@ -426,6 +426,7 @@ fun IncomeSettingsScreen(
     onSave: (UserSettings) -> Unit,
     holidayCatalog: HolidayCatalog = HolidayCatalog.builtin,
     calendarOverrides: Map<LocalDate, CalendarOverride> = emptyMap(),
+    hasHistoricalCloseouts: Boolean = false,
 ) {
     var mode by remember(settings.incomeMode) {
         mutableStateOf(settings.incomeMode)
@@ -691,6 +692,13 @@ fun IncomeSettingsScreen(
             multiplierBp = parsedHolidayMultiplier ?: holidayPay.multiplierBp,
         ),
     )
+    // 周期边界一变，历史工资周期就会被重新划分，已结算快照会全部标「依据已变化」。
+    // 这里只在实际改动且存在历史结算时拦一次，首次配置不打扰。
+    val cycleBoundaryChanged =
+        (startDay ?: settings.payCycleStartDay) != settings.payCycleStartDay ||
+            (endDay ?: settings.payCycleEndDay) != settings.payCycleEndDay ||
+            weekStartsOn != settings.weekStartsOn
+    var showCycleChangeDialog by remember { mutableStateOf(false) }
 
     MiuixExperimentRoot(enabled = settings.miuixExperimentalEnabled) {
         SettingsSubpage(
@@ -700,7 +708,13 @@ fun IncomeSettingsScreen(
             saveEnabled = valid,
             saveTag = "save_income_settings",
             onBack = onBack,
-            onSave = { onSave(updatedSettings) },
+            onSave = {
+                if (cycleBoundaryChanged && hasHistoricalCloseouts) {
+                    showCycleChangeDialog = true
+                } else {
+                    onSave(updatedSettings)
+                }
+            },
         ) {
         IosSectionHeader(text = "收入模式")
         IosGroup {
@@ -1039,11 +1053,11 @@ fun IncomeSettingsScreen(
         IosGroup {
             MoneySettingsField(
                 title = "固定津贴",
-                subtitle = "每周期固定计入，需有出勤",
+                subtitle = PayCycleCopy.fixedAllowanceSubtitle(mode),
                 value = fixedAllowanceText,
                 onValueChange = { fixedAllowanceText = it },
                 tag = "fixed_allowance_input",
-                suffix = "/ 周期",
+                suffix = PayCycleCopy.cycleUnitSuffix(mode),
                 placeholder = "",
                 isError = parsedFixedAllowanceCents == null,
                 compact = true,
@@ -1051,11 +1065,11 @@ fun IncomeSettingsScreen(
             IosDivider(startPadding = 16.dp)
             MoneySettingsField(
                 title = "全勤奖",
-                subtitle = "周期内全勤且无请假时计入",
+                subtitle = PayCycleCopy.attendanceBonusSubtitle(mode),
                 value = attendanceBonusText,
                 onValueChange = { attendanceBonusText = it },
                 tag = "attendance_bonus_input",
-                suffix = "/ 周期",
+                suffix = PayCycleCopy.cycleUnitSuffix(mode),
                 placeholder = "",
                 isError = parsedAttendanceBonusCents == null,
                 compact = true,
@@ -1087,11 +1101,11 @@ fun IncomeSettingsScreen(
             IosDivider(startPadding = 16.dp)
             MoneySettingsField(
                 title = "扣款",
-                subtitle = "每周期固定扣除，需有出勤",
+                subtitle = PayCycleCopy.deductionSubtitle(mode),
                 value = deductionText,
                 onValueChange = { deductionText = it },
                 tag = "deduction_input",
-                suffix = "/ 周期",
+                suffix = PayCycleCopy.cycleUnitSuffix(mode),
                 placeholder = "",
                 isError = parsedDeductionCents == null,
                 compact = true,
@@ -1200,7 +1214,7 @@ fun IncomeSettingsScreen(
                 value = incomeTargetText,
                 onValueChange = { incomeTargetText = it },
                 tag = "income_target_input",
-                suffix = "/ 周期",
+                suffix = PayCycleCopy.cycleUnitSuffix(mode),
                 placeholder = "",
                 isError = parsedIncomeTargetCents == null,
                 compact = true,
@@ -1216,7 +1230,7 @@ fun IncomeSettingsScreen(
                 singleLine = true,
                 isError = parsedTargetMinutes == null,
                 label = "工时目标",
-                suffixText = "小时 / 周期",
+                suffixText = PayCycleCopy.cycleHoursSuffix(mode),
                 placeholder = "",
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
@@ -1253,6 +1267,20 @@ fun IncomeSettingsScreen(
                 textAlign = TextAlign.Center,
             )
         }
+    }
+
+    if (showCycleChangeDialog) {
+        LedgerConfirmDialog(
+            title = "周期会重新划分",
+            message = "历史工资周期将按新设置重新划分，已结算记录会标记为「结算依据已变化」，需要重新核对",
+            confirmLabel = "仍然保存",
+            dismissLabel = "返回修改",
+            onConfirm = {
+                showCycleChangeDialog = false
+                onSave(updatedSettings)
+            },
+            onDismiss = { showCycleChangeDialog = false },
+        )
     }
 
     if (customRuleDialogOpen) {

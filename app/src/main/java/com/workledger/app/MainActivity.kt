@@ -1716,6 +1716,8 @@ private fun WorkLedgerRoot(
                                         SettlementExport.suggestedFileName(closeout),
                                     )
                                 },
+                                incomeMode = state.settings.incomeMode,
+                                weekStartsOn = state.settings.weekStartsOn,
                             )
 
                             StatisticsRoute.RECORDS -> {
@@ -1761,6 +1763,7 @@ private fun WorkLedgerRoot(
                                                     ReportFileExporter.createPdf(
                                                         report = report,
                                                         profileName = profileName,
+                                                        incomeMode = state.settings.incomeMode,
                                                     )
                                                 }
                                             }.getOrNull()
@@ -1783,6 +1786,7 @@ private fun WorkLedgerRoot(
                                                     ReportFileExporter.createLongImage(
                                                         report = report,
                                                         profileName = profileName,
+                                                        incomeMode = state.settings.incomeMode,
                                                     )
                                                 }
                                             }.getOrNull()
@@ -2147,6 +2151,7 @@ private fun WorkLedgerRoot(
                                 today = state.today,
                                 holidayCatalog = state.holidayCatalog,
                                 calendarOverrides = state.overridesByDate,
+                                hasHistoricalCloseouts = state.closeouts.isNotEmpty(),
                                 onBack = ::closeProfileSubpage,
                                 onSave = { updated ->
                                     viewModel.updateIncomeSettings(updated)
