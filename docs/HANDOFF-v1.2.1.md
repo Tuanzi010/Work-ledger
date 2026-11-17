@@ -5,13 +5,13 @@
 - 版本：`1.2.1 / versionCode 64`
 - 包名：`com.workledger.app`
 - APK：`记一笔-v1.2.1.apk`
-- APK 大小：9,089,914 bytes
-- APK SHA-256：`607dc49ad8fa3174b33533559540629ffbf05d69200d54bcd2c6bb50c154188b`
+- APK 大小：9,089,830 bytes
+- APK SHA-256：`141a1fd56e946744547cdeab5ae6ef831a379891a5db847bb0bbae8dd8012d03`
 
 - 源码 ZIP：位于交付目录；SHA-256 见 `记一笔-v1.2.1-校验值.txt`
 - 证书 SHA-256：`81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`
-- 构建标识：`9935233f`
-- 构建时间：`2026-11-17 20:05:52 +08:00`
+- 构建标识：`105b43a0`
+- 构建时间：`2026-11-17 20:12:44 +08:00`
 - Room：v7
 - 备份 schema：10
 - CSV：17 列

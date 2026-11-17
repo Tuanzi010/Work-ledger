@@ -6,7 +6,7 @@
 - Room v7，备份 schema 10，CSV 17 列
 - 测试：620 条 / 115 个套件，0 失败，0 错误，0 跳过
 - APK：`记一笔-v1.2.1.apk`
-- APK SHA-256：`607dc49ad8fa3174b33533559540629ffbf05d69200d54bcd2c6bb50c154188b`
+- APK SHA-256：`141a1fd56e946744547cdeab5ae6ef831a379891a5db847bb0bbae8dd8012d03`
 
 ## 指定日期补贴
 

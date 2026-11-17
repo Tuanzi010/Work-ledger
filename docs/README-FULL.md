@@ -1212,4 +1212,4 @@ CSV 只备份工时记录和每笔记录的班次快照，不包含模板定义�
 - 未知计入方式在恢复时降级跳过该条规则并计入恢复报告，不整包失败。
 - Room 保持 v7，CSV 保持 17 列，DataStore 不新增键，三页导航、无账号和无 `INTERNET` 不变。
 - 质量门为 620 tests / 115 suites，0 failures，0 errors，0 skipped；Lint 无问题，Debug 与 Release 构建成功。
-- Release APK 为 1.2.1 / 64，SHA-256 `607dc49ad8fa3174b33533559540629ffbf05d69200d54bcd2c6bb50c154188b`，证书 SHA-256 `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`。
+- Release APK 为 1.2.1 / 64，SHA-256 `141a1fd56e946744547cdeab5ae6ef831a379891a5db847bb0bbae8dd8012d03`，证书 SHA-256 `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`。
