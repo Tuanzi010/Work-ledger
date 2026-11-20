@@ -9,6 +9,8 @@
 - 构建标识：`d7ec89bd`
 - 构建时间：`2026-11-18 03:31:14 +08:00`
 - APK SHA-256：`d87bbe3a1ed3862cb726428026c0ac0d096dd3b743d09bbd221d2da0ad467f27`
+- 源码 ZIP：59,088,349 bytes，SHA-256 `c879990812fd1307ae0d320f53761a3ab3fa46cfc19a140d3d99a644f69793c1`
+- 源码 ZIP 不含 `browser/`（内含浏览器 profile 与 cookie，属本机私有数据）
 - 证书 SHA-256：`81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`
 - Room：v7
 - 备份 schema：10
