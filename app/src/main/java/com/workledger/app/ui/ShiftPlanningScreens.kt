@@ -722,6 +722,7 @@ fun RotationPlanScreen(
     templates: List<ShiftTemplate>,
     initialPlan: RotationPlan?,
     today: LocalDate,
+    workdays: Set<java.time.DayOfWeek>,
     onBack: () -> Unit,
     onSave: (List<RotationSlot>, LocalDate) -> Unit,
     onClear: () -> Unit,
@@ -741,8 +742,15 @@ fun RotationPlanScreen(
     var showingDatePicker by rememberSaveable { mutableStateOf(false) }
     var showingClearConfirmation by rememberSaveable { mutableStateOf(false) }
     val templateById = templates.associateBy(ShiftTemplate::id)
-    val preview = RotationPlan(anchorDate, slots)
+    val previewPlan = RotationPlan(
+        anchorDate = anchorDate,
+        slots = slots,
+        workdays = workdays,
+    )
+    val preview = previewPlan
         .upcomingPreview(today = today, dayCount = 14)
+    val effectiveStart = previewPlan.effectiveStart()
+    val cycleCalendarDays = previewPlan.calendarDaysPerCycle()
 
     SettingsSubpage(
         title = "轮班周期",
@@ -765,7 +773,13 @@ fun RotationPlanScreen(
                     color = IosLabel,
                 )
                 Text(
-            text = "日历以浅色显示计划，仍需当天确认保存",
+                    text = "日历以浅色显示计划，仍需当天确认保存",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = rotationWorkdayExplanation(workdays),
                     style = MaterialTheme.typography.bodySmall,
                     color = IosSecondaryLabel,
                 )
@@ -790,7 +804,13 @@ fun RotationPlanScreen(
                         color = IosLabel,
                     )
                     Text(
-                        text = "${weekdayName(anchorDate)} · 从这天开始按顺序循环",
+                        text = if (effectiveStart == anchorDate) {
+                            "${weekdayName(anchorDate)} · 从这天开始按顺序循环"
+                        } else {
+                            "${weekdayName(anchorDate)} 不是工作日 · " +
+                                "实际从 ${effectiveStart.monthValue}月" +
+                                "${effectiveStart.dayOfMonth}日 起算"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = IosSecondaryLabel,
                     )
@@ -811,7 +831,10 @@ fun RotationPlanScreen(
         Spacer(Modifier.height(20.dp))
         IosSectionHeader(
             text = "周期顺序",
-            trailing = if (slots.isEmpty()) "至少一项" else "每 ${slots.size} 天循环",
+            trailing = when {
+                slots.isEmpty() -> "至少一项"
+                else -> "每 ${slots.size} 个工作日 · 约 $cycleCalendarDays 天"
+            },
         )
         IosGroup {
             if (slots.isEmpty()) {
@@ -1140,7 +1163,7 @@ private fun AddSlotChip(
 
 @Composable
 private fun RotationPreviewGrid(
-    preview: List<Pair<LocalDate, RotationSlot>>,
+    preview: List<Pair<LocalDate, RotationSlot?>>,
     templates: Map<String, ShiftTemplate>,
 ) {
     preview.chunked(7).forEachIndexed { weekIndex, week ->
@@ -1155,6 +1178,7 @@ private fun RotationPreviewGrid(
 
                     RotationSlot.Rest -> IosSecondaryLabel
                     RotationSlot.Leave -> IosOrange
+                    null -> IosTertiaryLabel
                 }
                 val soft = when (slot) {
                     is RotationSlot.Shift ->
@@ -1162,6 +1186,7 @@ private fun RotationPreviewGrid(
 
                     RotationSlot.Rest -> IosFill
                     RotationSlot.Leave -> IosOrangeSoft
+                    null -> Color.Transparent
                 }
                 Column(
                     modifier = Modifier
@@ -1188,6 +1213,7 @@ private fun RotationPreviewGrid(
 
                             RotationSlot.Rest -> "休"
                             RotationSlot.Leave -> "假"
+                            null -> "·"
                         },
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold,
@@ -2513,6 +2539,37 @@ private enum class TemplateTimeField {
 
 private fun weekdayName(date: LocalDate): String =
     date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.CHINA)
+
+/** 轮班页的工作日说明：把「只在工作日推进」这条规则讲清楚。 */
+private fun rotationWorkdayExplanation(workdays: Set<java.time.DayOfWeek>): String {
+    if (workdays.isEmpty()) return "未设置工作日，轮班按自然日循环"
+    val order = listOf(
+        java.time.DayOfWeek.MONDAY,
+        java.time.DayOfWeek.TUESDAY,
+        java.time.DayOfWeek.WEDNESDAY,
+        java.time.DayOfWeek.THURSDAY,
+        java.time.DayOfWeek.FRIDAY,
+        java.time.DayOfWeek.SATURDAY,
+        java.time.DayOfWeek.SUNDAY,
+    )
+    val labels = mapOf(
+        java.time.DayOfWeek.MONDAY to "一",
+        java.time.DayOfWeek.TUESDAY to "二",
+        java.time.DayOfWeek.WEDNESDAY to "三",
+        java.time.DayOfWeek.THURSDAY to "四",
+        java.time.DayOfWeek.FRIDAY to "五",
+        java.time.DayOfWeek.SATURDAY to "六",
+        java.time.DayOfWeek.SUNDAY to "日",
+    )
+    val sorted = order.filter { it in workdays }
+    val isStandardWeek = sorted.size == 5 && sorted == order.take(5)
+    val dayText = if (isStandardWeek) {
+        "周一至周五"
+    } else {
+        "周" + sorted.joinToString("、周") { labels.getValue(it) }
+    }
+    return "轮班只在${dayText}推进，周末与休息日不占班次"
+}
 
 private fun formatHolidayDate(date: LocalDate): String =
     "${date.year}年${date.monthValue}月${date.dayOfMonth}日 ${

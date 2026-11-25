@@ -323,7 +323,7 @@ fun ProfileScreen(
                 subtitle = if (settings.rotationSequence.isEmpty()) {
                     "未设置 · 日历可预览未来班次"
                 } else {
-                    "每 ${settings.rotationSequence.size} 天循环 · 仅作计划提示"
+                    "每 ${settings.rotationSequence.size} 个工作日循环 · 周末不占位"
                 },
                 symbolBackground = IosOrangeSoft,
                 symbolColor = IosOrange,

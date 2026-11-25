@@ -1,5 +1,6 @@
 package com.workledger.app.domain
 
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -115,25 +116,41 @@ sealed interface RotationSlot {
     }
 }
 
+/**
+ * 轮班周期：只在「工作日设置」里的日子推进，周六周日不消耗班次。
+ *
+ * 例：工作日为周一至周五，序列为「白班 ×5、夜班 ×5」时，
+ * 第一周整周白班，第二周整周夜班；中间的周六周日不占位。
+ */
 data class RotationPlan(
     val anchorDate: LocalDate,
     val slots: List<RotationSlot>,
+    val workdays: Set<DayOfWeek> = DEFAULT_WORKDAYS,
 ) {
+    /** 序列第一项实际生效的日期（起点若是休息日，顺延到下一个工作日）。 */
+    fun effectiveStart(): LocalDate = firstRotationWorkday(anchorDate)
+
+    fun isRotationWorkday(date: LocalDate): Boolean =
+        workdays.isNotEmpty() && date.dayOfWeek in workdays
+
+    /** 非工作日返回 null，表示这天不占轮班位置。 */
     fun slotFor(date: LocalDate): RotationSlot? {
-        if (slots.isEmpty()) return null
-        val offset = ChronoUnit.DAYS.between(anchorDate, date)
-        return slots[Math.floorMod(offset, slots.size.toLong()).toInt()]
+        if (slots.isEmpty() || workdays.isEmpty()) return null
+        if (date.dayOfWeek !in workdays) return null
+        val index = workdayIndex(date)
+        return slots[Math.floorMod(index, slots.size.toLong()).toInt()]
     }
 
+    /** 含休息日的预览；休息日的 slot 为 null。 */
     fun preview(
         start: LocalDate,
         end: LocalDate,
-    ): List<Pair<LocalDate, RotationSlot>> {
+    ): List<Pair<LocalDate, RotationSlot?>> {
         if (end.isBefore(start) || slots.isEmpty()) return emptyList()
         var date = start
-        val result = mutableListOf<Pair<LocalDate, RotationSlot>>()
+        val result = mutableListOf<Pair<LocalDate, RotationSlot?>>()
         while (!date.isAfter(end)) {
-            slotFor(date)?.let { result += date to it }
+            result += date to slotFor(date)
             date = date.plusDays(1)
         }
         return result
@@ -142,19 +159,74 @@ data class RotationPlan(
     fun upcomingPreview(
         today: LocalDate,
         dayCount: Int = 14,
-    ): List<Pair<LocalDate, RotationSlot>> {
+    ): List<Pair<LocalDate, RotationSlot?>> {
         val safeCount = dayCount.coerceAtLeast(1)
         return preview(today, today.plusDays(safeCount.toLong() - 1))
     }
 
+    /** 一个完整周期折合多少个自然日（含中间的休息日，算到下一个周期开始）。 */
+    fun calendarDaysPerCycle(): Int {
+        if (slots.isEmpty() || workdays.isEmpty()) return slots.size
+        val start = effectiveStart()
+        var date = start
+        var workdayCount = 0
+        while (workdayCount <= slots.size) {
+            if (date.dayOfWeek in workdays) workdayCount += 1
+            if (workdayCount > slots.size) break
+            date = date.plusDays(1)
+        }
+        return ChronoUnit.DAYS.between(start, date).toInt().coerceAtLeast(slots.size)
+    }
+
+    private fun workdayIndex(date: LocalDate): Long {
+        val start = effectiveStart()
+        return if (!date.isBefore(start)) {
+            countWorkdays(start, date)
+        } else {
+            -countWorkdays(date, start)
+        }
+    }
+
+    private fun firstRotationWorkday(from: LocalDate): LocalDate {
+        if (workdays.isEmpty()) return from
+        var date = from
+        repeat(7) {
+            if (date.dayOfWeek in workdays) return date
+            date = date.plusDays(1)
+        }
+        return from
+    }
+
+    /** 统计 [start, endExclusive) 内的工作日数量。 */
+    private fun countWorkdays(start: LocalDate, endExclusive: LocalDate): Long {
+        if (!start.isBefore(endExclusive)) return 0L
+        val totalDays = ChronoUnit.DAYS.between(start, endExclusive)
+        val fullWeeks = totalDays / 7
+        var count = fullWeeks * workdays.size
+        var date = start.plusDays(fullWeeks * 7)
+        while (date.isBefore(endExclusive)) {
+            if (date.dayOfWeek in workdays) count += 1
+            date = date.plusDays(1)
+        }
+        return count
+    }
+
     companion object {
+        val DEFAULT_WORKDAYS: Set<DayOfWeek> = setOf(
+            DayOfWeek.MONDAY,
+            DayOfWeek.TUESDAY,
+            DayOfWeek.WEDNESDAY,
+            DayOfWeek.THURSDAY,
+            DayOfWeek.FRIDAY,
+        )
+
         fun fromSettings(settings: UserSettings): RotationPlan? {
             if (settings.rotationSequence.isEmpty()) return null
             val anchor = settings.rotationAnchorDate ?: return null
             val slots = settings.rotationSequence
                 .mapNotNull(RotationSlot::decode)
             return slots.takeIf { it.isNotEmpty() }
-                ?.let { RotationPlan(anchor, it) }
+                ?.let { RotationPlan(anchor, it, settings.workdays) }
         }
     }
 }

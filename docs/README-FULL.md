@@ -1243,3 +1243,19 @@ CSV 只备份工时记录和每笔记录的班次快照，不包含模板定义�
 - 加固日编辑面板展开 / 收起回归断言，消除全量跑偶发超时。
 - 质量门为 700 tests / 124 suites，0 failures，0 errors，0 skipped；Lint 无问题，Debug 与 Release 构建成功。
 - Release APK 为 1.2.3 / 66，SHA-256 `d87bbe3a1ed3862cb726428026c0ac0d096dd3b743d09bbd221d2da0ad467f27`，证书 SHA-256 `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`。
+
+## v1.2.4 轮班周期按工作日推进（2026-11-25）
+
+- RotationPlan 新增 workdays，默认周一至周五，由 UserSettings.workdays 注入，与「工时与班次」设置同源。
+- slotFor() 改为按工作日序号取模：周末与休息日直接返回 
+ull，不再消耗班次。
+- 设「周一至周五 白班 ×5、夜班 ×5」时，第一周整周白班、第二周整周夜班，10 个工作日折合 14 个自然日。
+- 新增 ffectiveStart()：周期起点落在休息日时顺延到下一个工作日，起点行提示「周六 不是工作日 · 实际从 11月2日 起算」。
+- 新增 calendarDaysPerCycle()：把 N 个工作日折算为自然日跨度，周期标题改为「每 N 个工作日 · 约 M 天」。
+- 未来 14 天预览保留周末格子并渲染为 · 浅色占位，与序列里的「休」「假」明确区分。
+- 轮班说明卡按实际工作日生成「轮班只在周一至周五推进，周末与休息日不占班次」。
+- 我的页轮班入口副标题改为「每 N 个工作日循环 · 周末不占位」。
+- 刻意不改加班语义：轮班休息日实际出勤仍由「日历与节假日」设置决定倍率，未把轮班休息日纳入 incomeWorkdayOverrides。
+- 新增 rotationPlan_onlyAdvancesOnConfiguredWorkdays，改写 4 条轮班用例覆盖跳周末、两周对齐、起点在休息日、预览空 slot。
+- 质量门为 703 tests / 124 suites，0 failures，0 errors，0 skipped；Lint 无问题，Debug 与 Release 构建成功。
+- Release APK 为 1.2.4 / 67，SHA-256 `d7112ff26d990fc6f356f0c2f38e68542bad9d61b71c44936b3c59441d1260de`，证书 SHA-256 `81dc25cd01bb510b1a851ba9003bb20a89befdceee3641e7531b791923039af6`。

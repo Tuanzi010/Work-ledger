@@ -2255,6 +2255,7 @@ private fun WorkLedgerRoot(
                                 templates = state.shiftTemplates,
                                 initialPlan = state.rotationPlan,
                                 today = state.today,
+                                workdays = state.settings.workdays,
                                 onBack = ::closeProfileSubpage,
                                 onSave = { slots, anchorDate ->
                                     viewModel.saveRotation(slots, anchorDate)

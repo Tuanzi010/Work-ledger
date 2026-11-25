@@ -192,6 +192,30 @@ class CyclePlanningEngineTest {
     }
 
     @Test
+    fun rotationPlan_onlyAdvancesOnConfiguredWorkdays() {
+        // 2026-11-02 周一。周一至周五白班，周末不占班次，下周一才切到夜班。
+        val monday = LocalDate.of(2026, 11, 2)
+        val plan = RotationPlan(
+            anchorDate = monday,
+            slots = List(5) { RotationSlot.Shift("day") } +
+                List(5) { RotationSlot.Shift("night") },
+        )
+
+        (0..4).forEach { offset ->
+            assertEquals(
+                RotationSlot.Shift("day"),
+                plan.slotFor(monday.plusDays(offset.toLong())),
+            )
+        }
+        assertNull(plan.slotFor(LocalDate.of(2026, 11, 7)))
+        assertNull(plan.slotFor(LocalDate.of(2026, 11, 8)))
+        assertEquals(
+            RotationSlot.Shift("night"),
+            plan.slotFor(LocalDate.of(2026, 11, 9)),
+        )
+    }
+
+    @Test
     fun suggestion_ignoresStableHistoryWithoutRotationPlan() {
         val date = LocalDate.of(2026, 11, 11)
         val history = listOf(

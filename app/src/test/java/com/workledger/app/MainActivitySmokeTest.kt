@@ -556,7 +556,8 @@ class MainActivitySmokeTest {
         waitForTag("profile_screen")
         waitForTextGone("轮班已保存", substring = true)
         composeRule.onNodeWithTag("profile_rotation").performScrollTo()
-        composeRule.onNodeWithText("每 3 天循环", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("每 3 个工作日循环", substring = true)
+            .assertIsDisplayed()
 
         composeRule.onNodeWithTag("profile_holidays").performScrollTo().performClick()
         waitForTag("holidays_screen")
@@ -688,7 +689,7 @@ class MainActivitySmokeTest {
         waitForTag("statistics_screen")
         composeRule.onNodeWithTag("insights_expected_pay")
             .performScrollTo()
-            .assertTextEquals("¥2,817.74")
+            .assertTextEquals("¥2,767.74")
         composeRule.onNodeWithText("本周期预计应发").performScrollTo()
         captureActivity("ledger-statistics.png")
         composeRule.onNodeWithTag("insights_income_target_percent")
@@ -1072,7 +1073,8 @@ class MainActivitySmokeTest {
         composeRule.onNodeWithTag("entry_mode_duration")
             .performScrollTo()
             .performClick()
-        composeRule.onNodeWithTag("duration_display").assertTextEquals("8")
+        // 该日不在轮班计划内，回落到标准工时 8.5 小时。
+        composeRule.onNodeWithTag("duration_display").assertTextEquals("8.5")
         composeRule.onNodeWithTag("day_editor_close").performClick()
         waitForTagGone("day_editor_sheet")
     }
