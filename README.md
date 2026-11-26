@@ -171,7 +171,6 @@ cd Work-ledger
 - [全部版本发布说明](https://github.com/Tuanzi010/Work-ledger/releases)
 - [v1.2.4 发布页](https://github.com/Tuanzi010/Work-ledger/releases/tag/v1.2.4)
 - [MIT 许可证](LICENSE)
-- [MIT 许可证](LICENSE)
 
 ## 联系
 
