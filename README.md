@@ -168,13 +168,9 @@ cd Work-ledger
 
 ## 项目文档
 
-- [完整开发记录与版本历史](docs/README-FULL.md)
-- [v1.2.4 发布说明](docs/RELEASE-v1.2.4.md)
-- [v1.2.4 QA 清单](docs/QA-v1.2.4.md)
-- [v1.2.4 交接记录](docs/HANDOFF-v1.2.4.md)
-- [v1.2.3 发布说明](docs/RELEASE-v1.2.3.md)
-- [v1.2.0 全量功能与修复交接](docs/HANDOFF-FULL-v1.2.0.md)
-- [当前断点与发布检查点](docs/aegis/work/2026-10-31-v1.0.20/20-checkpoint.md)
+- [全部版本发布说明](https://github.com/Tuanzi010/Work-ledger/releases)
+- [v1.2.4 发布页](https://github.com/Tuanzi010/Work-ledger/releases/tag/v1.2.4)
+- [MIT 许可证](LICENSE)
 - [MIT 许可证](LICENSE)
 
 ## 联系
