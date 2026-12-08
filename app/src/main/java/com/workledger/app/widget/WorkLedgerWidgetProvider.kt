@@ -10,6 +10,7 @@ import android.view.View
 import android.widget.RemoteViews
 import com.workledger.app.MainActivity
 import com.workledger.app.R
+import com.workledger.app.data.AppLockRepository
 import com.workledger.app.data.AppDatabase
 import com.workledger.app.data.SettingsRepository
 import com.workledger.app.data.WorkProfileEntity
@@ -109,8 +110,8 @@ class WorkLedgerWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_REFRESH = "com.workledger.app.action.REFRESH_WIDGET"
-        private const val REQUEST_OPEN = 4500
-        private const val REQUEST_QUICK = 4501
+        internal const val REQUEST_OPEN = 4500
+        internal const val REQUEST_QUICK = 4501
 
         fun requestUpdate(context: Context) {
             context.sendBroadcast(
@@ -134,6 +135,14 @@ class WorkLedgerWidgetProvider : AppWidgetProvider() {
                     createdAt = 0,
                     updatedAt = 0,
                 ).toDomain()
+            // 桌面小组件不受 FLAG_SECURE 保护，开启应用锁时必须自己脱敏，
+            // 否则拿到解锁手机的人可以直接从桌面读到工时与目标进度。
+            // 读取失败按已锁定处理，避免异常路径退化成明文展示。
+            val appLockActive = runCatching {
+                AppLockRepository(context).config.first().isActive
+            }.getOrDefault(true)
+            if (appLockActive) return WidgetSnapshot.locked(profile.name)
+
             val today = LocalDate.now()
             val weekStart = if (settings.incomeMode == IncomeMode.WEEKLY) {
                 settings.payCycleContaining(today).start

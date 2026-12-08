@@ -440,6 +440,40 @@ class BackupCodecTest {
             DayEditorPresentation.HALF,
             decoded.settings.dayEditorPresentation,
         )
+        // 缺失的设置必须被列出来，否则用户只会看到“设置 N 类”，
+        // 不知道恢复后哪些配置被静默重置了。
+        assertTrue(decoded.defaultedFields.isNotEmpty())
+        assertTrue(
+            "缺少 calendarOverrides 时应列出自定义日历标记",
+            decoded.defaultedFields.contains("自定义日历标记"),
+        )
+        assertTrue(
+            "缺少 holidayEntries 时应列出节假日数据",
+            decoded.defaultedFields.contains("节假日数据"),
+        )
+    }
+
+    @Test
+    fun decode_currentSchemaBackupReportsNoDefaultedFields() {
+        val decoded = BackupCodec.decode(BackupCodec.encode(sampleBackup()))
+
+        assertTrue(
+            "当前版本的备份不应有任何被重置的设置：${decoded.defaultedFields}",
+            decoded.defaultedFields.isEmpty(),
+        )
+    }
+
+    @Test
+    fun decode_missingReminderFieldsAreListedByReadableName() {
+        val json = JSONObject(BackupCodec.encode(sampleBackup()))
+        val settings = json.getJSONObject("settings")
+        settings.remove("endOfDayReminderEnabled")
+        settings.remove("autoBackupEnabled")
+
+        val decoded = BackupCodec.decode(json.toString())
+
+        assertTrue(decoded.defaultedFields.contains("下班提醒"))
+        assertTrue(decoded.defaultedFields.contains("自动备份"))
     }
 
     @Test

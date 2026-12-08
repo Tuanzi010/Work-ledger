@@ -62,6 +62,13 @@ data class WorkLedgerBackup(
     val schemaVersion: Int = BackupCodec.SCHEMA_VERSION,
     val backupScope: BackupScope = BackupScope.FULL,
     val integrity: BackupIntegrity? = null,
+    /**
+     * 恢复这份备份时会被静默重置为默认值的设置项。
+     *
+     * 旧版本备份缺少后来新增的字段，decode 只能回落默认值；这里逐项列出，
+     * 让恢复预览能明确告知用户，而不是只显示“设置 N 类”。
+     */
+    val defaultedFields: List<String> = emptyList(),
 )
 
 data class BackupIntegrity(
@@ -92,6 +99,39 @@ object BackupCodec {
 
     /** 旧版缺少的日历或编辑器设置按安全默认值读取。 */
     val SUPPORTED_SCHEMA_VERSIONS = setOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+
+    /**
+     * 缺失后会静默回落默认值的可选设置项：键 → 用户可读名称。
+     *
+     * 只收录「缺失即取默认值」且默认值会让用户配置丢失的项。
+     * 必填键（workdays、payCycleStartDay 等）缺失会直接抛异常，不在此列。
+     */
+    private val OPTIONAL_SETTINGS_FIELDS = listOf(
+        "reduceMotion" to "减弱动效",
+        "dynamicColorEnabled" to "动态配色",
+        "liquidGlassEnabled" to "液态玻璃",
+        "miuixExperimentalEnabled" to "Miuix 实验界面",
+        "recordTemplatesEnabled" to "记录模板",
+        "shiftTemplateApplyEnabled" to "套用班次模板",
+        "endOfDayReminderEnabled" to "下班提醒",
+        "endOfDayReminderMinuteOfDay" to "下班提醒时间",
+        "reminderWorkdaysOnly" to "仅工作日提醒",
+        "monthEndReminderEnabled" to "周期结束提醒",
+        "backupReminderEnabled" to "备份提醒",
+        "backupReminderIntervalDays" to "备份提醒间隔",
+        "autoBackupEnabled" to "自动备份",
+        "autoBackupDirectoryUri" to "自动备份目录",
+        "autoBackupIntervalDays" to "自动备份间隔",
+        "autoBackupRetentionCount" to "自动备份保留份数",
+        "dailySalaryCents" to "日薪",
+        "weeklySalaryCents" to "周薪",
+        "weekStartsOn" to "周起始日",
+        "rotationSequence" to "轮班计划",
+        "goalPeriodMode" to "目标周期口径",
+        "recordTemplates" to "记录模板数据",
+        "payrollSettlements" to "工资结算记录",
+        "customIncomeRules" to "自定义津贴与扣款",
+    )
     const val MAX_BACKUP_CHARS = 8 * 1024 * 1024
 
     fun encode(backup: WorkLedgerBackup): String {
@@ -228,7 +268,15 @@ object BackupCodec {
         runCatching { Instant.parse(exportedAt) }
             .getOrElse { throw BackupFormatException("备份时间格式无效") }
 
-        val settings = settingsFromJson(root.requiredObject("settings"))
+        val settingsJson = root.requiredObject("settings")
+        val settings = settingsFromJson(settingsJson)
+        val defaultedFields = buildList {
+            addAll(missingSettingsFields(settingsJson))
+            if (!root.has("calendarOverrides")) add("自定义日历标记")
+            if (!root.has("holidayEntries")) add("节假日数据")
+            if (!root.has("incomeAdjustments")) add("一次性收入调整")
+            if (!root.has("closeouts")) add("工资结算记录")
+        }
         val profilesJson = root.optJSONArray("profiles")
         val profileBackups = if (profilesJson == null || profilesJson.length() == 0) {
             listOf(ProfileBackup(WorkProfile(), settings))
@@ -455,6 +503,7 @@ object BackupCodec {
             schemaVersion = schemaVersion,
             backupScope = backupScope,
             integrity = integrity,
+            defaultedFields = defaultedFields,
         )
     }
 
@@ -604,6 +653,17 @@ object BackupCodec {
             dates = dates,
         )
     }
+
+    /**
+     * 列出这份备份的 settings 里缺失、因而会被回落成默认值的字段。
+     *
+     * 旧版本备份没有后来新增的键，settingsFromJson 只能静默取默认值。
+     * 这里把缺失项收集成可读清单，交给恢复预览页明确告知用户。
+     */
+    internal fun missingSettingsFields(json: JSONObject): List<String> =
+        OPTIONAL_SETTINGS_FIELDS
+            .filterNot { (key, _) -> json.has(key) && !json.isNull(key) }
+            .map { (_, label) -> label }
 
     internal fun settingsFromJson(json: JSONObject): UserSettings {
         val workdaysJson = json.requiredArray("workdays")

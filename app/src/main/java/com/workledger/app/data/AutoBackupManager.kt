@@ -9,6 +9,8 @@ import com.workledger.app.BuildConfig
 import com.workledger.app.domain.UserSettings
 import com.workledger.app.domain.WorkProfile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
@@ -23,9 +25,22 @@ data class AutoBackupResult(
     val fileName: String? = null,
 )
 
+/**
+ * 恢复、撤销、CSV 导入与自动备份共用的互斥锁。
+ *
+ * 这些路径都会整库重写（先 clear 再 insert），备份快照如果插在中间
+ * 就会读到空数据并把它当成成功备份。Mutex 只能保护同一进程内的协程，
+ * AutoBackupReceiver 与 App 主流程共享同一个 Application 容器，所以够用。
+ */
+object RestoreGuard {
+    val shared: Mutex = Mutex()
+}
+
 object AutoBackupFiles {
     const val PREFIX = "记一笔-自动备份-"
     const val EXTENSION = ".json"
+    /** 写入中使用的临时前缀；带这个前缀的文件不算备份，也不参与轮换。 */
+    const val TEMP_PREFIX = ".写入中-"
 
     fun fileName(now: LocalDateTime): String =
         PREFIX + now.format(
@@ -37,7 +52,9 @@ object AutoBackupFiles {
         ) + EXTENSION
 
     fun isAutoBackup(name: String?): Boolean =
-        name?.startsWith(PREFIX) == true && name.endsWith(EXTENSION)
+        name?.startsWith(PREFIX) == true &&
+            !name.startsWith(TEMP_PREFIX) &&
+            name.endsWith(EXTENSION)
 
     /** Returns files that should be deleted after a new backup was written. */
     fun filesToDelete(
@@ -147,28 +164,35 @@ class AutoBackupManager(
     private val settingsRepository: SettingsRepository,
     private val backupRepository: BackupRepository,
     private val clock: Clock = Clock.systemDefaultZone(),
+    private val restoreGuard: Mutex = RestoreGuard.shared,
 ) {
     private val appContext = context.applicationContext
     private val resolver: ContentResolver = appContext.contentResolver
 
     suspend fun runNow(): AutoBackupResult = withContext(Dispatchers.IO) {
+        // 恢复/撤销会先 clear 再 insert，备份快照必须排在它们后面，
+        // 否则可能抓到中间态并把空数据当成成功备份写出去。
+        restoreGuard.withLock { runLocked() }
+    }
+
+    private suspend fun runLocked(): AutoBackupResult {
         val settings = settingsRepository.settings.first()
         val treeUri = settings.autoBackupDirectoryUri
             .takeIf(String::isNotBlank)
             ?.let { runCatching { Uri.parse(it) }.getOrNull() }
         if (treeUri == null) {
-            return@withContext fail("请先选择自动备份目录")
+            return fail("请先选择自动备份目录")
         }
 
         val backup = runCatching { buildBackup() }.getOrElse { error ->
-            return@withContext fail(
+            return fail(
                 error.message?.takeIf(String::isNotBlank)
                     ?: "无法读取本机数据",
             )
         }
         val fileName = AutoBackupFiles.fileName(LocalDateTime.now(clock))
         val content = runCatching { BackupCodec.encode(backup) }.getOrElse { error ->
-            return@withContext fail(
+            return fail(
                 error.message?.takeIf(String::isNotBlank)
                     ?: "备份内容生成失败",
             )
@@ -181,7 +205,7 @@ class AutoBackupManager(
         val target = runCatching {
             createDocument(treeUri, fileName, content)
         }.getOrElse { error ->
-            return@withContext fail(
+            return fail(
                 AutoBackupFailureClassifier.classify(error).userMessage,
             )
         }
@@ -211,7 +235,7 @@ class AutoBackupManager(
             },
             epochMillis = now,
         )
-        AutoBackupResult(
+        return AutoBackupResult(
             success = true,
             message = if (cleanupError == null) {
                 "自动备份已保存 · $fileName"
@@ -260,11 +284,14 @@ class AutoBackupManager(
             treeUri,
             treeDocumentId,
         )
+        // 先写临时名再改名：SAF 没有原子写入，中途被杀会留下半截 JSON。
+        // 半截文件如果带着正式文件名，会被 listAutoBackups 当成正常备份参与轮换，
+        // 最坏情况下把完好备份挤掉。临时名不会被 isAutoBackup 识别。
         val uri = DocumentsContract.createDocument(
             resolver,
             parentUri,
             "application/json",
-            fileName,
+            AutoBackupFiles.TEMP_PREFIX + fileName,
         ) ?: error("系统未返回备份文件地址")
         try {
             resolver.openOutputStream(uri, "wt")?.use { stream ->
@@ -272,15 +299,32 @@ class AutoBackupManager(
                     writer.write(content)
                 }
             } ?: error("无法写入备份文件")
+            // 回读校验：写完必须能被 BackupCodec.decode 解析，
+            // 否则说明内容没完整落盘，按失败处理并删掉半截文件。
+            verifyReadable(uri)
+            val renamed = DocumentsContract.renameDocument(
+                resolver,
+                uri,
+                fileName,
+            ) ?: error("无法命名备份文件")
+            return AutoBackupFile(
+                uri = renamed,
+                name = fileName,
+                modifiedAt = System.currentTimeMillis(),
+            )
         } catch (error: Throwable) {
             runCatching { DocumentsContract.deleteDocument(resolver, uri) }
             throw error
         }
-        return AutoBackupFile(
-            uri = uri,
-            name = fileName,
-            modifiedAt = System.currentTimeMillis(),
-        )
+    }
+
+    private fun verifyReadable(uri: Uri) {
+        val text = resolver.openInputStream(uri)?.use { stream ->
+            stream.reader(Charsets.UTF_8).use { reader -> reader.readText() }
+        } ?: error("无法回读备份文件")
+        runCatching { BackupCodec.decode(text) }.getOrElse {
+            error("备份文件回读校验失败")
+        }
     }
 
     private fun listAutoBackups(treeUri: Uri): List<AutoBackupFile> {

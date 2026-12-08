@@ -167,8 +167,16 @@ object ReminderNotifications {
         ReminderKind.BACKUP -> "该做一次本地备份了"
     }
 
-    private const val NOTIFICATION_ID_BASE = 4300
-    private const val REQUEST_CODE_BASE = 4400
-    private const val ACTION_REQUEST_CODE_BASE = 4500
-    private const val TEST_REQUEST_OFFSET = 100
+    internal const val NOTIFICATION_ID_BASE = 4300
+    internal const val REQUEST_CODE_BASE = 4400
+    /**
+     * 通知动作的 requestCode 段位。
+     *
+     * PendingIntent 的相等性只看 requestCode + component + action + data，
+     * 忽略 extras；这里与小组件同为 MainActivity 且都没有 action，
+     * 所以段位必须避开 WorkLedgerWidgetProvider 的 4500/4501，
+     * 否则 FLAG_UPDATE_CURRENT 会让后创建的一方覆盖另一方的 extras。
+     */
+    internal const val ACTION_REQUEST_CODE_BASE = 4600
+    internal const val TEST_REQUEST_OFFSET = 100
 }

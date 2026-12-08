@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.workledger.app.domain.AppLockCodec
@@ -126,14 +128,17 @@ class AppLockRepository(
     }
 
     suspend fun verifyRecoveryCode(code: String): Boolean {
+        if (isLockedOut()) return false
         val current = config.first()
-        return withContext(Dispatchers.Default) {
+        val matched = withContext(Dispatchers.Default) {
             AppLockCodec.verifyRecoveryCode(
                 code = code,
                 saltHex = current.recoveryCodeSaltHex,
                 expectedHashHex = current.recoveryCodeHashHex,
             )
         }
+        recordAttempt(matched)
+        return matched
     }
 
     /**
@@ -194,21 +199,27 @@ class AppLockRepository(
     }
 
     suspend fun verifyPin(pin: String): Boolean {
+        if (isLockedOut()) return false
         val current = config.first()
-        return withContext(Dispatchers.Default) {
+        val matched = withContext(Dispatchers.Default) {
             AppLockCodec.verifyPin(pin, current.pinSaltHex, current.pinHashHex)
         }
+        recordAttempt(matched)
+        return matched
     }
 
     suspend fun verifyPattern(pattern: String): Boolean {
+        if (isLockedOut()) return false
         val current = config.first()
-        return withContext(Dispatchers.Default) {
+        val matched = withContext(Dispatchers.Default) {
             AppLockCodec.verifyPattern(
                 pattern = pattern,
                 saltHex = current.patternSaltHex,
                 expectedHashHex = current.patternHashHex,
             )
         }
+        recordAttempt(matched)
+        return matched
     }
 
     suspend fun verifyCurrent(code: String): Boolean {
@@ -222,6 +233,43 @@ class AppLockRepository(
     suspend fun hasPin(): Boolean = config.first().hasPin
 
     suspend fun hasPattern(): Boolean = config.first().hasPattern
+
+    /**
+     * 剩余冷却时间；0 表示可以继续尝试。
+     *
+     * 4 位 PIN 只有 10,000 种组合，没有失败上限时脚本可以连续穷举。
+     */
+    suspend fun lockoutRemainingMillis(
+        now: Long = System.currentTimeMillis(),
+    ): Long {
+        val until = dataStore.data.first()[Keys.LOCKED_UNTIL] ?: return 0L
+        return (until - now).coerceAtLeast(0L)
+    }
+
+    suspend fun isLockedOut(now: Long = System.currentTimeMillis()): Boolean =
+        lockoutRemainingMillis(now) > 0L
+
+    private suspend fun recordAttempt(matched: Boolean) {
+        dataStore.edit { preferences ->
+            if (matched) {
+                preferences[Keys.FAILED_ATTEMPTS] = 0
+                preferences[Keys.LOCKED_UNTIL] = 0L
+                return@edit
+            }
+            val attempts = (preferences[Keys.FAILED_ATTEMPTS] ?: 0) + 1
+            preferences[Keys.FAILED_ATTEMPTS] = attempts
+            if (attempts >= FREE_ATTEMPTS) {
+                preferences[Keys.LOCKED_UNTIL] =
+                    System.currentTimeMillis() + lockoutMillisFor(attempts)
+            }
+        }
+    }
+
+    /** 连续失败越多，冷却越长；最后一次失败后仍保持最长冷却。 */
+    private fun lockoutMillisFor(attempts: Int): Long {
+        val steps = (attempts - FREE_ATTEMPTS).coerceIn(0, LOCKOUT_STEPS.lastIndex)
+        return LOCKOUT_STEPS[steps]
+    }
 
     private suspend fun createRecoveryCredential(): RecoveryCredential {
         val salt = AppLockCodec.generateSalt()
@@ -254,5 +302,20 @@ class AppLockRepository(
         val BIOMETRIC = booleanPreferencesKey("app_lock_biometric")
         val AUTO_LOCK_DELAY = stringPreferencesKey("app_lock_auto_lock_delay")
         val HIDE_IN_RECENTS = booleanPreferencesKey("app_lock_hide_in_recents")
+        val FAILED_ATTEMPTS = intPreferencesKey("app_lock_failed_attempts")
+        val LOCKED_UNTIL = longPreferencesKey("app_lock_locked_until")
+    }
+
+    private companion object {
+        /** 连续失败达到这个次数后开始冷却。 */
+        const val FREE_ATTEMPTS = 5
+
+        /** 逐级冷却时长，最后一级之后一直沿用。 */
+        val LOCKOUT_STEPS = listOf(
+            30_000L,
+            60_000L,
+            300_000L,
+            900_000L,
+        )
     }
 }

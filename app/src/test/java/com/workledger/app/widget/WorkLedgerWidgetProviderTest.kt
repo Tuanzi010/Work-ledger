@@ -24,6 +24,36 @@ import java.io.FileOutputStream
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WorkLedgerWidgetProviderTest {
     @Test
+    fun lockedSnapshotHidesEveryWorkAndIncomeNumber() {
+        val locked = WidgetSnapshot.locked("夜班兼职")
+
+        assertEquals("夜班兼职", locked.profileName)
+        assertEquals("已锁定", locked.todayStatus)
+        assertEquals("解锁后查看工时", locked.weekSummary)
+        assertEquals("轻触解锁", locked.hint)
+        // 目标进度条和标签必须为空，否则桌面仍然会泄露完成度。
+        assertEquals(null, locked.targetLabel)
+        assertEquals(0, locked.targetProgress)
+    }
+
+    @Test
+    fun lockedSnapshotRendersWithoutProgressBar() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = WorkLedgerWidgetProvider()
+            .buildRemoteViews(context, WidgetSnapshot.locked("我的工作"))
+            .apply(context, FrameLayout(context))
+
+        assertEquals(
+            "已锁定",
+            view.findViewById<TextView>(R.id.widget_today_status).text.toString(),
+        )
+        assertEquals(
+            View.GONE,
+            view.findViewById<ProgressBar>(R.id.widget_target_progress).visibility,
+        )
+    }
+
+    @Test
     fun remoteViewsBindTodayWeekAndQuickRecordLabels() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val snapshot = WidgetSnapshot(

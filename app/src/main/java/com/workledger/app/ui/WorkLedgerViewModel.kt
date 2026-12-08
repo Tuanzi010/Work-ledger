@@ -634,7 +634,9 @@ class WorkLedgerViewModel(
         CSV_IMPORT,
     }
 
-    private val restoreMutex = Mutex()
+    // 与 AutoBackupManager 共用同一把锁：恢复/撤销会整库重写，
+    // 自动备份必须排在它们之后，否则会备份到中间态的空数据。
+    private val restoreMutex = com.workledger.app.data.RestoreGuard.shared
     private var restoreUndoSession: RestoreUndoSession? = null
     private var safetyUndoKind = SafetyUndoKind.RESTORE
 
@@ -3723,6 +3725,23 @@ class WorkLedgerViewModel(
 
     suspend fun verifyAppLockRecoveryCode(code: String): Boolean =
         runCatching { appLockRepository.verifyRecoveryCode(code) }.getOrDefault(false)
+
+    /**
+     * 验证失败时的提示。冷却期内给出剩余时间，而不是笼统的“不正确”，
+     * 否则用户会以为只是记错了而继续试。
+     */
+    suspend fun appLockFailureMessage(credential: String): String {
+        val remaining = runCatching {
+            appLockRepository.lockoutRemainingMillis()
+        }.getOrDefault(0L)
+        if (remaining <= 0L) return "$credential 不正确，请重试"
+        val seconds = ((remaining + 999L) / 1000L).toInt()
+        return if (seconds >= 60) {
+            "尝试次数过多，请 ${(seconds + 59) / 60} 分钟后再试"
+        } else {
+            "尝试次数过多，请 $seconds 秒后再试"
+        }
+    }
 
     suspend fun resetAppLockPinWithRecovery(
         recoveryCode: String,

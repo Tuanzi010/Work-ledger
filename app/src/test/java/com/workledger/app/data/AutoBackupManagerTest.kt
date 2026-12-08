@@ -28,6 +28,20 @@ class AutoBackupManagerTest {
     }
 
     @Test
+    fun partiallyWrittenTempFileIsNeverTreatedAsABackup() {
+        // 写入中断会留下带临时前缀的半截 JSON；它不能参与轮换，
+        // 否则完好备份会被它挤掉。
+        val name = AutoBackupFiles.fileName(
+            LocalDateTime.of(2026, 11, 2, 7, 8, 9),
+        )
+        val tempName = AutoBackupFiles.TEMP_PREFIX + name
+
+        assertFalse(AutoBackupFiles.isAutoBackup(tempName))
+        assertTrue(AutoBackupFiles.isAutoBackup(name))
+        assertFalse(AutoBackupFiles.isAutoBackup(null))
+    }
+
+    @Test
     fun rotationKeepsTheConfiguredNewestFilesAndNeverDeletesBelowMinimum() {
         val files = (1..6).map { index ->
             AutoBackupFile(

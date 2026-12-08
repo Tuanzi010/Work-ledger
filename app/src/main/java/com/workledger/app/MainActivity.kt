@@ -2515,7 +2515,7 @@ private fun WorkLedgerRoot(
                             sessionUnlocked = true
                             lockError = null
                         } else {
-                            lockError = "PIN 不正确，请重试"
+                            lockError = viewModel.appLockFailureMessage("PIN")
                         }
                     }
                 },
@@ -2525,7 +2525,7 @@ private fun WorkLedgerRoot(
                             sessionUnlocked = true
                             lockError = null
                         } else {
-                            lockError = "图案不正确，请重试"
+                            lockError = viewModel.appLockFailureMessage("图案")
                         }
                     }
                 },

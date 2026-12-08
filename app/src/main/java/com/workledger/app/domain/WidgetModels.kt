@@ -17,6 +17,22 @@ data class WidgetSnapshot(
     val targetProgress: Int = 0,
 ) {
     companion object {
+        /**
+         * 应用锁启用时桌面小组件只显示这个快照。
+         *
+         * FLAG_SECURE 只作用于 App 窗口，桌面小组件和锁屏小组件都不受它保护，
+         * 所以开启应用锁后仍然直接显示工时、出勤和目标进度等于把锁旁路掉。
+         * 这里不返回任何工时或收入数字，点击仍可进入 App 走正常解锁流程。
+         */
+        fun locked(profileName: String): WidgetSnapshot = WidgetSnapshot(
+            profileName = profileName,
+            todayStatus = "已锁定",
+            weekSummary = "解锁后查看工时",
+            hint = "轻触解锁",
+            targetLabel = null,
+            targetProgress = 0,
+        )
+
         fun build(
             today: LocalDate,
             records: List<WorkDay>,

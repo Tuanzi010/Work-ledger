@@ -164,6 +164,67 @@ class AppLockRepositoryTest {
     }
 
     @Test
+    fun repeatedFailuresStartCooldownAndBlockEvenTheCorrectPin() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "app-lock-lockout-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val repository = AppLockRepository(store)
+            repository.setPin("2468")
+
+            // 前几次失败不该触发冷却。
+            repeat(4) { assertFalse(repository.verifyPin("0000")) }
+            assertFalse(repository.isLockedOut())
+
+            // 第 5 次失败进入冷却。
+            assertFalse(repository.verifyPin("0000"))
+            assertTrue(repository.isLockedOut())
+            assertTrue(repository.lockoutRemainingMillis() > 0L)
+
+            // 冷却期内即使输入正确 PIN 也必须被拒绝，否则限流形同虚设。
+            assertFalse(repository.verifyPin("2468"))
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun successfulUnlockClearsFailureCount() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "app-lock-reset-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val repository = AppLockRepository(store)
+            repository.setPin("2468")
+
+            repeat(4) { assertFalse(repository.verifyPin("0000")) }
+            assertTrue(repository.verifyPin("2468"))
+
+            // 成功后计数清零，需要重新累计 5 次才会再次冷却。
+            repeat(4) { assertFalse(repository.verifyPin("0000")) }
+            assertFalse(repository.isLockedOut())
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
     fun legacyPinOnlyPreferencesStillResolveToPinMethod() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())

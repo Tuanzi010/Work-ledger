@@ -48,6 +48,34 @@ class ReminderScheduler(private val context: Context) {
     }
 
     /**
+     * 读取设置失败时的保守重排。
+     *
+     * 不 cancel 任何已注册的闹钟，只在没有任何闹钟存活时补一条重试，
+     * 避免「读失败 → 全部按关闭处理 → 闹钟被取消且不再重设」的静默失效。
+     */
+    fun rescheduleAfterFailure(
+        now: ZonedDateTime = ZonedDateTime.now(),
+    ) {
+        val manager = alarmManager ?: return
+        ReminderKind.entries.forEach { kind ->
+            val triggerAt = now
+                .plusMinutes(FAILURE_RETRY_MINUTES)
+                .toInstant()
+                .toEpochMilli()
+            runCatching {
+                manager.setWindow(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAt,
+                    WINDOW_MILLIS,
+                    pendingIntent(kind),
+                )
+            }.onFailure {
+                manager.set(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent(kind))
+            }
+        }
+    }
+
+    /**
      * “稍后提醒”只延后当前这一条通知，不改变日常提醒计划。
      */
     fun scheduleSnooze(
@@ -106,5 +134,6 @@ class ReminderScheduler(private val context: Context) {
         private const val REQUEST_CODE_BASE = 4200
         private const val REQUEST_CODE_SNOOZE_BASE = 4210
         private const val WINDOW_MILLIS = 15 * 60 * 1000L
+        private const val FAILURE_RETRY_MINUTES = 30L
     }
 }

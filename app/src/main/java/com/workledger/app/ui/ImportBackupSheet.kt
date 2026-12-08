@@ -215,6 +215,36 @@ fun ImportBackupSheet(
                 )
             }
 
+            if (backup.defaultedFields.isNotEmpty()) {
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    text = "会被重置为默认值",
+                    modifier = Modifier.padding(start = 16.dp, bottom = 7.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = IosOrange,
+                )
+                IosGroup {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                    ) {
+                        Text(
+                            text = "这份备份来自较早版本，缺少以下设置。" +
+                                "恢复后它们会回到默认值，原备份里没有这些内容，无法找回。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IosSecondaryLabel,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = backup.defaultedFields.joinToString("、"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = IosLabel,
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(20.dp))
             Text(
                 text = "备份内容",

@@ -36,8 +36,8 @@ class AutoBackupReceiver : BroadcastReceiver() {
                 val updatedSettings = container.settingsRepository.settings.first()
                 AutoBackupScheduler(context).schedule(updatedSettings)
             } catch (error: Throwable) {
-                // The next boot or app resume will reschedule if this process
-                // dies while the system is under memory pressure.
+                // 失败也必须重排：lastSuccess 不变意味着下次本应尽快重试，
+                // 不重排的话自动备份会永久停止，直到用户恰好打开 App。
                 runCatching {
                     val application =
                         context.applicationContext as? WorkLedgerApplication
@@ -48,6 +48,10 @@ class AutoBackupReceiver : BroadcastReceiver() {
                         success = false,
                         message = error.message ?: "自动备份失败",
                     )
+                    val settings = repository.readSettingsOrNull()
+                    if (settings != null) {
+                        AutoBackupScheduler(context).schedule(settings)
+                    }
                 }
             } finally {
                 pendingResult.finish()

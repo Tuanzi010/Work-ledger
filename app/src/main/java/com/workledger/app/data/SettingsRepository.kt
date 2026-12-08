@@ -65,6 +65,24 @@ class SettingsRepository(
             readSettings(preferences, profileId)
         }
 
+    /**
+     * 读取设置并区分「真的读到了」与「读取失败回落成空配置」。
+     *
+     * [settings] 在 IOException 时会 emit(emptyPreferences())，提醒调度器
+     * 无法分辨用户真的关掉了提醒，还是这次读取失败了——后者会把已经注册
+     * 的闹钟 cancel 掉且不再重设，提醒从此静默失效。
+     */
+    suspend fun readSettingsOrNull(): UserSettings? = try {
+        dataStore.data.first().let { preferences ->
+            val profileId = preferences[Keys.ACTIVE_PROFILE_ID]
+                ?.takeIf(String::isNotBlank)
+                ?: DEFAULT_PROFILE_ID
+            readSettings(preferences, profileId)
+        }
+    } catch (error: IOException) {
+        null
+    }
+
     suspend fun saveSetup(
         standardMinutes: Int,
         workdays: Set<DayOfWeek>,
