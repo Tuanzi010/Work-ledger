@@ -126,9 +126,9 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `Work-ledger-v1.2.4.apk` | 可直接安装的本地签名 Release APK |
-| `Work-ledger-v1.2.4-source.zip` | 对应本仓库的完整源码与文档快照 |
-| `Work-ledger-v1.2.4-SHA256.txt` | APK、源码 ZIP 与关键截图的 SHA-256 |
+| `Work-ledger-v1.x.x.apk` | 可直接安装的本地签名 Release APK |
+| `Work-ledger-v1.x.x-source.zip` | 对应本仓库的完整源码与文档快照 |
+| `Work-ledger-v1.x.x-SHA256.txt` | APK、源码 ZIP 与关键截图的 SHA-256 |
 
 APK SHA-256：`d7112ff26d990fc6f356f0c2f38e68542bad9d61b71c44936b3c59441d1260de`
 
