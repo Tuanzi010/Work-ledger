@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import com.workledger.app.domain.DayEditorPresentation
 import com.workledger.app.domain.IncomeMode
+import com.workledger.app.domain.OvertimeMode
 import com.workledger.app.ui.theme.WorkLedgerTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -35,7 +36,7 @@ class SetupScreenTest {
                 SetupScreen(
                     dynamicColorEnabled = false,
                     onDynamicColorEnabledChange = {},
-                    onComplete = { _, _, _, presentation, _, _, _, _, _, _, _ ->
+                    onComplete = { _, _, _, presentation, _, _, _, _, _, _, _, _ ->
                         completedPresentation = presentation
                     },
                 )
@@ -51,7 +52,9 @@ class SetupScreenTest {
         composeRule.onNodeWithText("下一步").performScrollTo().performClick()
         composeRule.onNodeWithText("下一步").performScrollTo().performClick()
         composeRule.onNodeWithTag("setup_income_step").assertIsDisplayed()
-        composeRule.onNodeWithTag("setup_income_skip").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_income_continue").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_overtime_step").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_overtime_skip").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertEquals(DayEditorPresentation.FULL, completedPresentation)
@@ -67,7 +70,7 @@ class SetupScreenTest {
                 SetupScreen(
                     dynamicColorEnabled = false,
                     onDynamicColorEnabledChange = {},
-                    onComplete = { _, _, _, _, incomeMode, hourlyRate, _, monthlySalary, _, _, _ ->
+                    onComplete = { _, _, _, _, incomeMode, hourlyRate, _, monthlySalary, _, _, _, _ ->
                         completedMode = incomeMode
                         completedHourlyRate = hourlyRate
                         completedMonthlySalary = monthlySalary
@@ -85,6 +88,10 @@ class SetupScreenTest {
             .performScrollTo()
             .performTextInput("8000")
         composeRule.onNodeWithTag("setup_income_continue")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("setup_overtime_step").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_overtime_continue")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
@@ -105,7 +112,7 @@ class SetupScreenTest {
                     dynamicColorEnabled = false,
                     onDynamicColorEnabledChange = {},
                     onComplete = {
-                            _, _, _, _, incomeMode, _, _, _, weeklySalary, weekStart, _ ->
+                            _, _, _, _, incomeMode, _, _, _, weeklySalary, weekStart, _, _ ->
                         completedMode = incomeMode
                         completedWeeklySalary = weeklySalary
                         completedWeekStart = weekStart
@@ -128,6 +135,10 @@ class SetupScreenTest {
         composeRule.onNodeWithTag("setup_income_continue")
             .performScrollTo()
             .performClick()
+        composeRule.onNodeWithTag("setup_overtime_step").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_overtime_continue")
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
 
         assertEquals(IncomeMode.WEEKLY, completedMode)
@@ -146,7 +157,7 @@ class SetupScreenTest {
                     dynamicColorEnabled = false,
                     onDynamicColorEnabledChange = {},
                     onComplete = {
-                            _, _, _, _, incomeMode, _, dailySalary, monthlySalary, _, _, _ ->
+                            _, _, _, _, incomeMode, _, dailySalary, monthlySalary, _, _, _, _ ->
                         completedMode = incomeMode
                         completedDailySalary = dailySalary
                         completedMonthlySalary = monthlySalary
@@ -166,10 +177,115 @@ class SetupScreenTest {
         composeRule.onNodeWithTag("setup_income_continue")
             .performScrollTo()
             .performClick()
+        composeRule.onNodeWithTag("setup_overtime_step").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_overtime_continue")
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
 
         assertEquals(IncomeMode.DAILY, completedMode)
         assertEquals(30_000, completedDailySalary)
         assertEquals(0, completedMonthlySalary)
+    }
+
+    @Test
+    fun onboardingFourthStepDefaultsToFollowStandardAndPassesItThrough() {
+        var completedOvertimeMode: OvertimeMode? = null
+        composeRule.setContent {
+            WorkLedgerTheme {
+                SetupScreen(
+                    dynamicColorEnabled = false,
+                    onDynamicColorEnabledChange = {},
+                    onComplete = { _, _, _, _, _, _, _, _, _, _, _, overtimeMode ->
+                        completedOvertimeMode = overtimeMode
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_income_continue").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_overtime_step").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_overtime_mode_FOLLOW_STANDARD").assertIsSelected()
+        composeRule.onNodeWithTag("setup_overtime_continue").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(OvertimeMode.FOLLOW_STANDARD, completedOvertimeMode)
+    }
+
+    @Test
+    fun onboardingFourthStepCarriesSelectedOvertimeMode() {
+        var completedOvertimeMode: OvertimeMode? = null
+        composeRule.setContent {
+            WorkLedgerTheme {
+                SetupScreen(
+                    dynamicColorEnabled = false,
+                    onDynamicColorEnabledChange = {},
+                    onComplete = { _, _, _, _, _, _, _, _, _, _, _, overtimeMode ->
+                        completedOvertimeMode = overtimeMode
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_income_continue").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_overtime_mode_CYCLE_THRESHOLD")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("setup_overtime_mode_CYCLE_THRESHOLD").assertIsSelected()
+        composeRule.onNodeWithTag("setup_overtime_continue").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(OvertimeMode.CYCLE_THRESHOLD, completedOvertimeMode)
+    }
+
+    @Test
+    fun onboardingFourthStepSkipStillCompletesWithCurrentSelection() {
+        var completedOvertimeMode: OvertimeMode? = null
+        composeRule.setContent {
+            WorkLedgerTheme {
+                SetupScreen(
+                    dynamicColorEnabled = false,
+                    onDynamicColorEnabledChange = {},
+                    onComplete = { _, _, _, _, _, _, _, _, _, _, _, overtimeMode ->
+                        completedOvertimeMode = overtimeMode
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_income_continue").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_overtime_mode_MANUAL")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("setup_overtime_skip").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(OvertimeMode.MANUAL, completedOvertimeMode)
+    }
+
+    @Test
+    fun onboardingFourthStepBackReturnsToIncomeStep() {
+        composeRule.setContent {
+            WorkLedgerTheme {
+                SetupScreen(
+                    dynamicColorEnabled = false,
+                    onDynamicColorEnabledChange = {},
+                    onComplete = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        composeRule.onNodeWithText("下一步").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_income_continue").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_overtime_step").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_overtime_back").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_income_step").assertIsDisplayed()
     }
 }

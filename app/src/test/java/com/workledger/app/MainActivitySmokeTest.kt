@@ -1092,7 +1092,10 @@ class MainActivitySmokeTest {
         composeRule.onNodeWithText("下一步").performScrollTo().performClick()
         waitForTag("setup_income_step")
         captureActivity("ledger-setup-income.png")
-        composeRule.onNodeWithTag("setup_income_skip").performScrollTo().performClick()
+        composeRule.onNodeWithTag("setup_income_continue").performScrollTo().performClick()
+        waitForTag("setup_overtime_step")
+        captureActivity("ledger-setup-overtime.png")
+        composeRule.onNodeWithTag("setup_overtime_continue").performScrollTo().performClick()
     }
 
     /**

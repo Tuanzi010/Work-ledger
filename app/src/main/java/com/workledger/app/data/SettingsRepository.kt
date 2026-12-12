@@ -18,6 +18,7 @@ import com.workledger.app.domain.GoalPeriodMode
 import com.workledger.app.domain.HolidayPaySettings
 import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.LiquidGlassIntensity
+import com.workledger.app.domain.OvertimeMode
 import com.workledger.app.domain.PayCycle
 import com.workledger.app.domain.PayrollSettlement
 import com.workledger.app.domain.RecordTemplate
@@ -100,9 +101,10 @@ class SettingsRepository(
         dayEditorPresentation: DayEditorPresentation = DayEditorPresentation.HALF,
         dynamicColorEnabled: Boolean = false,
         onboardingComplete: Boolean = true,
+        overtimeMode: OvertimeMode? = null,
     ) {
         updateSettings { current ->
-            current.copy(
+            val next = current.copy(
                 standardMinutes = standardMinutes.coerceIn(30, 24 * 60),
                 workdays = safeWorkdays(workdays),
                 defaultShift = defaultShift,
@@ -128,6 +130,9 @@ class SettingsRepository(
                 dynamicColorEnabled = dynamicColorEnabled,
                 onboardingComplete = onboardingComplete,
             )
+            // 引导第 4 步的加班口径：null 表示调用方没提（沿用现值），
+            // 引导流程会显式传入首次选择。
+            if (overtimeMode == null) next else next.copy(overtimeMode = overtimeMode)
         }
     }
 
@@ -242,6 +247,40 @@ class SettingsRepository(
                     .takeIf { it in WorkLedgerMath.supportedTimeRounding }
                     ?: 5,
                 dayEditorPresentation = dayEditorPresentation,
+            )
+        }
+    }
+
+    /**
+     * 保存加班口径设置。
+     *
+     * v1.2.6 只持久化用户的选择，金额计算仍按「跟随工时」执行，
+     * 因此这里不做任何与收入相关的写入。
+     */
+    suspend fun saveOvertimeSettings(
+        overtimeMode: OvertimeMode,
+        overtimeCycleThresholdMinutes: Int,
+        overtimeRestDaysCountTowardThreshold: Boolean,
+        workdayOvertimeMultiplierBp: Int,
+        offdayOvertimeMultiplierBp: Int,
+        workdayOvertimeHourlyRateCents: Int,
+        offdayOvertimeHourlyRateCents: Int,
+    ) {
+        updateSettings { current ->
+            current.copy(
+                overtimeMode = overtimeMode,
+                overtimeCycleThresholdMinutes = overtimeCycleThresholdMinutes
+                    .coerceIn(0, WorkLedgerMath.MAX_TARGET_MINUTES),
+                overtimeRestDaysCountTowardThreshold =
+                    overtimeRestDaysCountTowardThreshold,
+                workdayOvertimeMultiplierBp =
+                    workdayOvertimeMultiplierBp.coerceIn(100, 500),
+                offdayOvertimeMultiplierBp =
+                    offdayOvertimeMultiplierBp.coerceIn(100, 500),
+                workdayOvertimeHourlyRateCents = workdayOvertimeHourlyRateCents
+                    .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+                offdayOvertimeHourlyRateCents = offdayOvertimeHourlyRateCents
+                    .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
             )
         }
     }
@@ -618,6 +657,14 @@ class SettingsRepository(
             offdayOvertimeHourlyRateCents =
                 (preferences[Keys.OFFDAY_OVERTIME_HOURLY_RATE_CENTS] ?: 0)
                     .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+            overtimeMode = OvertimeMode.fromStored(
+                preferences[Keys.OVERTIME_MODE],
+            ),
+            overtimeCycleThresholdMinutes =
+                (preferences[Keys.OVERTIME_CYCLE_THRESHOLD_MINUTES] ?: 0)
+                    .coerceIn(0, WorkLedgerMath.MAX_TARGET_MINUTES),
+            overtimeRestDaysCountTowardThreshold =
+                preferences[Keys.OVERTIME_REST_DAYS_COUNT_TOWARD_THRESHOLD] ?: false,
             holidayPay = HolidayPaySettings(
                 enabled = preferences[Keys.HOLIDAY_PAY_ENABLED] ?: false,
                 multiplierBp = (preferences[Keys.HOLIDAY_PAY_MULTIPLIER_BP]
@@ -805,6 +852,12 @@ class SettingsRepository(
         preferences[Keys.OFFDAY_OVERTIME_HOURLY_RATE_CENTS] =
             settings.offdayOvertimeHourlyRateCents
                 .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS)
+        preferences[Keys.OVERTIME_MODE] = settings.overtimeMode.name
+        preferences[Keys.OVERTIME_CYCLE_THRESHOLD_MINUTES] =
+            settings.overtimeCycleThresholdMinutes
+                .coerceIn(0, WorkLedgerMath.MAX_TARGET_MINUTES)
+        preferences[Keys.OVERTIME_REST_DAYS_COUNT_TOWARD_THRESHOLD] =
+            settings.overtimeRestDaysCountTowardThreshold
         val holidayPay = normalizeHolidayPay(settings.holidayPay)
         preferences[Keys.HOLIDAY_PAY_ENABLED] = holidayPay.enabled
         preferences[Keys.HOLIDAY_PAY_MULTIPLIER_BP] = holidayPay.multiplierBp
@@ -1045,6 +1098,11 @@ class SettingsRepository(
             intPreferencesKey("workday_overtime_hourly_rate_cents")
         val OFFDAY_OVERTIME_HOURLY_RATE_CENTS =
             intPreferencesKey("offday_overtime_hourly_rate_cents")
+        val OVERTIME_MODE = stringPreferencesKey("overtime_mode")
+        val OVERTIME_CYCLE_THRESHOLD_MINUTES =
+            intPreferencesKey("overtime_cycle_threshold_minutes")
+        val OVERTIME_REST_DAYS_COUNT_TOWARD_THRESHOLD =
+            booleanPreferencesKey("overtime_rest_days_count_toward_threshold")
         val HOLIDAY_PAY_ENABLED = booleanPreferencesKey("holiday_pay_enabled")
         val HOLIDAY_PAY_MULTIPLIER_BP =
             intPreferencesKey("holiday_pay_multiplier_bp")

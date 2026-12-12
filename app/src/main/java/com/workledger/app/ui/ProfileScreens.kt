@@ -65,11 +65,13 @@ import com.workledger.app.BuildConfig
 import com.workledger.app.domain.CustomIncomeCadence
 import com.workledger.app.domain.CustomIncomeRule
 import com.workledger.app.domain.CalendarOverride
+import com.workledger.app.domain.DayStatus
 import com.workledger.app.domain.HolidayCatalog
 import com.workledger.app.domain.HolidayPaySettings
 import com.workledger.app.domain.GoalPeriodMode
 import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.IncomeAdjustmentType
+import com.workledger.app.domain.OvertimeMode
 import com.workledger.app.domain.PayCycle
 import com.workledger.app.domain.MonthlyPayCycleSchedule
 import com.workledger.app.domain.WeeklyPayConfig
@@ -78,6 +80,7 @@ import com.workledger.app.domain.DayEditorPresentation
 import com.workledger.app.domain.ShiftType
 import com.workledger.app.domain.TimeEntryMode
 import com.workledger.app.domain.UserSettings
+import com.workledger.app.domain.WorkDay
 import com.workledger.app.domain.WorkLedgerMath
 import com.workledger.app.domain.WorkProfile
 import com.workledger.app.domain.DEFAULT_PROFILE_ID
@@ -114,6 +117,7 @@ fun ProfileScreen(
     onOpenProfiles: () -> Unit,
     onOpenIncomeSettings: () -> Unit,
     onOpenIncomeAdjustments: () -> Unit,
+    onOpenOvertimeSettings: () -> Unit,
     onOpenWorkSettings: () -> Unit,
     onOpenShiftTemplates: () -> Unit,
     onOpenRotation: () -> Unit,
@@ -296,6 +300,16 @@ fun ProfileScreen(
             )
             IosDivider(startPadding = 58.dp)
             ProfileNavigationRow(
+                symbol = "加",
+                title = "加班",
+                subtitle = overtimeSettingsSummary(settings),
+                symbolBackground = IosOrangeSoft,
+                symbolColor = IosOrange,
+                testTag = "profile_overtime_settings",
+                onClick = onOpenOvertimeSettings,
+            )
+            IosDivider(startPadding = 58.dp)
+            ProfileNavigationRow(
                 symbol = "时",
                 title = "工时与班次",
                 subtitle = "标准 ${
@@ -403,6 +417,20 @@ private fun profileSettingsSummary(
     }
 }
 
+/** 我的页「加班」入口的副标题：一行说清当前口径。 */
+private fun overtimeSettingsSummary(settings: UserSettings): String =
+    when (settings.overtimeMode) {
+        OvertimeMode.FOLLOW_STANDARD ->
+            "跟随工时 · 每天超 ${WorkLedgerMath.formatHoursWithUnit(
+                settings.standardMinutes,
+            )} 算加班"
+
+        OvertimeMode.CYCLE_THRESHOLD ->
+            "周期阈值 · 已保存，尚未生效"
+
+        OvertimeMode.MANUAL -> "纯手动 · 已保存，尚未生效"
+    }
+
 private fun formatProfileHolidayRange(
     start: LocalDate,
     end: LocalDate,
@@ -465,36 +493,6 @@ fun IncomeSettingsScreen(
     }
     var weekStartsOnName by remember(settings.weekStartsOn) {
         mutableStateOf(settings.weekStartsOn.name)
-    }
-    var workdayMultiplier by remember(settings.workdayOvertimeMultiplierBp) {
-        mutableIntStateOf(settings.workdayOvertimeMultiplierBp)
-    }
-    var offdayMultiplier by remember(settings.offdayOvertimeMultiplierBp) {
-        mutableIntStateOf(settings.offdayOvertimeMultiplierBp)
-    }
-    var workdayMultiplierText by remember(settings.workdayOvertimeMultiplierBp) {
-        mutableStateOf(
-            WorkLedgerMath.formatMultiplier(
-                settings.workdayOvertimeMultiplierBp,
-            ).removeSuffix("×"),
-        )
-    }
-    var offdayMultiplierText by remember(settings.offdayOvertimeMultiplierBp) {
-        mutableStateOf(
-            WorkLedgerMath.formatMultiplier(
-                settings.offdayOvertimeMultiplierBp,
-            ).removeSuffix("×"),
-        )
-    }
-    var workdayOvertimeRateText by remember(
-        settings.workdayOvertimeHourlyRateCents,
-    ) {
-        mutableStateOf(moneyText(settings.workdayOvertimeHourlyRateCents))
-    }
-    var offdayOvertimeRateText by remember(
-        settings.offdayOvertimeHourlyRateCents,
-    ) {
-        mutableStateOf(moneyText(settings.offdayOvertimeHourlyRateCents))
     }
     var fixedAllowanceText by remember(settings.fixedAllowanceCents) {
         mutableStateOf(moneyText(settings.fixedAllowanceCents))
@@ -592,24 +590,8 @@ fun IncomeSettingsScreen(
     } else {
         WorkLedgerMath.parseTargetHoursToMinutes(hoursTargetText)
     }
-    val parsedWorkdayMultiplier =
-        WorkLedgerMath.parseMultiplierToBasisPoints(workdayMultiplierText)
-    val parsedOffdayMultiplier =
-        WorkLedgerMath.parseMultiplierToBasisPoints(offdayMultiplierText)
     val parsedHolidayMultiplier =
         WorkLedgerMath.parseHolidayMultiplierToBasisPoints(holidayMultiplierText)
-    val parsedWorkdayOvertimeRate = parseOptionalMoney(
-        workdayOvertimeRateText,
-        WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
-    )
-    val parsedOffdayOvertimeRate = parseOptionalMoney(
-        offdayOvertimeRateText,
-        WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
-    )
-    val workdayOvertimeValid =
-        (parsedWorkdayOvertimeRate ?: 0) > 0 || parsedWorkdayMultiplier != null
-    val offdayOvertimeValid =
-        (parsedOffdayOvertimeRate ?: 0) > 0 || parsedOffdayMultiplier != null
     val startDay = startDayText.toIntOrNull()?.takeIf { it in 1..31 }
     val endDay = endDayText.toIntOrNull()?.takeIf { it in 1..31 }
     val weekStartsOn = DayOfWeek.entries
@@ -649,8 +631,6 @@ fun IncomeSettingsScreen(
         parsedDeductionCents != null &&
         parsedIncomeTargetCents != null &&
         parsedTargetMinutes != null &&
-        workdayOvertimeValid &&
-        offdayOvertimeValid &&
         (!holidayPay.enabled || parsedHolidayMultiplier != null) &&
         holidayPay.dates.size <= HolidayPaySettings.MAX_DATES &&
         (mode == IncomeMode.WEEKLY || (startDay != null && endDay != null))
@@ -666,14 +646,6 @@ fun IncomeSettingsScreen(
         monthlySalaryCents = parsedMonthlySalaryCents ?: settings.monthlySalaryCents,
         weeklySalaryCents = parsedWeeklySalaryCents ?: settings.weeklySalaryCents,
         weekStartsOn = weekStartsOn,
-        workdayOvertimeMultiplierBp =
-            parsedWorkdayMultiplier ?: settings.workdayOvertimeMultiplierBp,
-        offdayOvertimeMultiplierBp =
-            parsedOffdayMultiplier ?: settings.offdayOvertimeMultiplierBp,
-        workdayOvertimeHourlyRateCents =
-            parsedWorkdayOvertimeRate ?: settings.workdayOvertimeHourlyRateCents,
-        offdayOvertimeHourlyRateCents =
-            parsedOffdayOvertimeRate ?: settings.offdayOvertimeHourlyRateCents,
         fixedAllowanceCents = parsedFixedAllowanceCents ?: settings.fixedAllowanceCents,
         attendanceBonusCents = parsedAttendanceBonusCents
             ?: settings.attendanceBonusCents,
@@ -978,50 +950,29 @@ fun IncomeSettingsScreen(
         }
 
         Spacer(Modifier.height(20.dp))
-        IosSectionHeader(text = "加班工资", trailing = "固定时薪优先")
+        IosSectionHeader(text = "加班工资", trailing = "已移到「加班」")
         IosGroup {
-            OvertimeCompensationRow(
+            OvertimePaySummaryRow(
                 title = "工作日加班",
-                subtitle = "计划工作日超过标准工时的部分",
-                selectedBasisPoints = workdayMultiplier,
-                customValue = workdayMultiplierText,
-                fixedHourlyRateValue = workdayOvertimeRateText,
-                onSelect = {
-                    workdayMultiplier = it
-                    workdayMultiplierText =
-                        WorkLedgerMath.formatMultiplier(it).removeSuffix("×")
-                },
-                onCustomValueChange = { text ->
-                    workdayMultiplierText = text.take(6)
-                    WorkLedgerMath.parseMultiplierToBasisPoints(text)
-                        ?.let { workdayMultiplier = it }
-                },
-                onFixedHourlyRateChange = {
-                    workdayOvertimeRateText = it.take(12)
-                },
-                tagPrefix = "workday_multiplier",
+                basisPoints = settings.workdayOvertimeMultiplierBp,
+                fixedHourlyRateCents = settings.workdayOvertimeHourlyRateCents,
+                testTag = "income_overtime_workday_summary",
             )
             IosDivider(startPadding = 16.dp)
-            OvertimeCompensationRow(
+            OvertimePaySummaryRow(
                 title = "休息日加班",
-                subtitle = "非计划工作日默认全部按加班计算",
-                selectedBasisPoints = offdayMultiplier,
-                customValue = offdayMultiplierText,
-                fixedHourlyRateValue = offdayOvertimeRateText,
-                onSelect = {
-                    offdayMultiplier = it
-                    offdayMultiplierText =
-                        WorkLedgerMath.formatMultiplier(it).removeSuffix("×")
-                },
-                onCustomValueChange = { text ->
-                    offdayMultiplierText = text.take(6)
-                    WorkLedgerMath.parseMultiplierToBasisPoints(text)
-                        ?.let { offdayMultiplier = it }
-                },
-                onFixedHourlyRateChange = {
-                    offdayOvertimeRateText = it.take(12)
-                },
-                tagPrefix = "offday_multiplier",
+                basisPoints = settings.offdayOvertimeMultiplierBp,
+                fixedHourlyRateCents = settings.offdayOvertimeHourlyRateCents,
+                testTag = "income_overtime_offday_summary",
+            )
+            IosDivider(startPadding = 16.dp)
+            Text(
+                text = "加班口径与加班工资统一在「我的 → 加班」里修改",
+                modifier = Modifier
+                    .testTag("income_overtime_moved_hint")
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
             )
         }
 
@@ -1243,9 +1194,9 @@ fun IncomeSettingsScreen(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = if (mode == IncomeMode.WEEKLY) {
-                    "请检查金额、加班工资与目标"
+                    "请检查金额与目标"
                 } else {
-                    "请检查金额、加班工资、目标与 1–31 的日期"
+                    "请检查金额、目标与 1–31 的日期"
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1327,6 +1278,55 @@ private fun moneyText(cents: Int): String =
     cents.takeIf { it > 0 }
         ?.let { WorkLedgerMath.formatMoney(it.toLong()).removePrefix("¥") }
         .orEmpty()
+
+/**
+ * 收入设置页里的加班工资只读摘要。
+ *
+ * 加班工资在 v1.2.6 移到独立页，这里只回显当前值，避免同一份倍率出现两个编辑入口。
+ */
+@Composable
+private fun OvertimePaySummaryRow(
+    title: String,
+    basisPoints: Int,
+    fixedHourlyRateCents: Int,
+    testTag: String,
+) {
+    val usesFixedRate = fixedHourlyRateCents > 0
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyLarge,
+            color = IosLabel,
+        )
+        Spacer(Modifier.width(10.dp))
+        Surface(
+            shape = CircleShape,
+            color = if (usesFixedRate) IosGreenSoft else IosBlueSoft,
+            contentColor = if (usesFixedRate) IosGreen else IosBlue,
+        ) {
+            Text(
+                text = if (usesFixedRate) {
+                    "固定时薪 ${WorkLedgerMath.formatMoney(
+                        fixedHourlyRateCents.toLong(),
+                    )}/小时"
+                } else {
+                    "${WorkLedgerMath.formatMultiplier(basisPoints)} 倍率"
+                },
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
 
 private fun parseOptionalMoney(text: String, maxCents: Int): Int? =
     if (text.isBlank()) 0 else WorkLedgerMath.parseMoneyToCents(text, maxCents)
@@ -1459,6 +1459,588 @@ private fun incomeFieldColors() = OutlinedTextFieldDefaults.colors(
     errorContainerColor = IosFill,
     cursorColor = IosBlue,
 )
+
+/**
+ * 加班独立页。
+ *
+ * v1.2.6 只做信息架构：三档口径可切换并保存，但金额计算仍按「跟随工时」
+ * 执行，因此这里没有任何会改动金额的写入。阈值档与手动档的生效留到后续版本。
+ */
+@Composable
+fun OvertimeSettingsScreen(
+    settings: UserSettings,
+    today: LocalDate,
+    onBack: () -> Unit,
+    onOpenWorkSettings: () -> Unit,
+    onSave: (
+        overtimeMode: OvertimeMode,
+        overtimeCycleThresholdMinutes: Int,
+        overtimeRestDaysCountTowardThreshold: Boolean,
+        workdayOvertimeMultiplierBp: Int,
+        offdayOvertimeMultiplierBp: Int,
+        workdayOvertimeHourlyRateCents: Int,
+        offdayOvertimeHourlyRateCents: Int,
+    ) -> Unit,
+    calendarOverrides: Map<LocalDate, CalendarOverride> = emptyMap(),
+    cycleRecords: List<WorkDay> = emptyList(),
+) {
+    var overtimeMode by remember(settings.overtimeMode) {
+        mutableStateOf(settings.overtimeMode)
+    }
+    var manualThresholdText by remember(settings.overtimeCycleThresholdMinutes) {
+        mutableStateOf(
+            settings.overtimeCycleThresholdMinutes
+                .takeIf { it > 0 }
+                ?.let(WorkLedgerMath::formatHours)
+                .orEmpty(),
+        )
+    }
+    var restDaysCount by remember(settings.overtimeRestDaysCountTowardThreshold) {
+        mutableStateOf(settings.overtimeRestDaysCountTowardThreshold)
+    }
+    var workdayMultiplier by remember(settings.workdayOvertimeMultiplierBp) {
+        mutableIntStateOf(settings.workdayOvertimeMultiplierBp)
+    }
+    var offdayMultiplier by remember(settings.offdayOvertimeMultiplierBp) {
+        mutableIntStateOf(settings.offdayOvertimeMultiplierBp)
+    }
+    var workdayMultiplierText by remember(settings.workdayOvertimeMultiplierBp) {
+        mutableStateOf(
+            WorkLedgerMath.formatMultiplier(settings.workdayOvertimeMultiplierBp)
+                .removeSuffix("×"),
+        )
+    }
+    var offdayMultiplierText by remember(settings.offdayOvertimeMultiplierBp) {
+        mutableStateOf(
+            WorkLedgerMath.formatMultiplier(settings.offdayOvertimeMultiplierBp)
+                .removeSuffix("×"),
+        )
+    }
+    var workdayOvertimeRateText by remember(
+        settings.workdayOvertimeHourlyRateCents,
+    ) {
+        mutableStateOf(moneyText(settings.workdayOvertimeHourlyRateCents))
+    }
+    var offdayOvertimeRateText by remember(
+        settings.offdayOvertimeHourlyRateCents,
+    ) {
+        mutableStateOf(moneyText(settings.offdayOvertimeHourlyRateCents))
+    }
+
+    val cycle = settings.payCycleContaining(today)
+    val scheduledWorkdayOverrides = calendarOverrides.mapValues { (_, marking) ->
+        when {
+            marking.type.forcesWorkday -> true
+            marking.isDayOff -> false
+            else -> false
+        }
+    }
+    val plannedDays = WorkLedgerMath.plannedDays(
+        start = cycle.start,
+        end = cycle.end,
+        workdays = settings.workdays,
+        scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+    )
+    val autoThresholdMinutes = plannedDays * settings.standardMinutes
+    val parsedManualThreshold = if (manualThresholdText.isBlank()) {
+        0
+    } else {
+        WorkLedgerMath.parseTargetHoursToMinutes(manualThresholdText)
+    }
+    val parsedWorkdayMultiplier =
+        WorkLedgerMath.parseMultiplierToBasisPoints(workdayMultiplierText)
+    val parsedOffdayMultiplier =
+        WorkLedgerMath.parseMultiplierToBasisPoints(offdayMultiplierText)
+    val parsedWorkdayOvertimeRate = parseOptionalMoney(
+        workdayOvertimeRateText,
+        WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
+    )
+    val parsedOffdayOvertimeRate = parseOptionalMoney(
+        offdayOvertimeRateText,
+        WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
+    )
+    val workdayOvertimeValid =
+        (parsedWorkdayOvertimeRate ?: 0) > 0 || parsedWorkdayMultiplier != null
+    val offdayOvertimeValid =
+        (parsedOffdayOvertimeRate ?: 0) > 0 || parsedOffdayMultiplier != null
+    val thresholdValid = parsedManualThreshold != null
+    val valid = workdayOvertimeValid && offdayOvertimeValid && thresholdValid
+
+    val usedMinutes = cycleRecords
+        .filter { it.status == DayStatus.WORKING }
+        .sumOf(WorkDay::totalMinutes)
+    val automaticDayCount = cycleRecords.count {
+        it.status == DayStatus.WORKING && it.overtimeMinutes == null
+    }
+
+    SettingsSubpage(
+        title = "加班",
+        subtitle = "怎么算加班、加班给多少",
+        testTag = "overtime_settings_screen",
+        saveEnabled = valid,
+        saveTag = "save_overtime_settings",
+        onBack = onBack,
+        onSave = {
+            onSave(
+                overtimeMode,
+                parsedManualThreshold ?: 0,
+                restDaysCount,
+                parsedWorkdayMultiplier ?: settings.workdayOvertimeMultiplierBp,
+                parsedOffdayMultiplier ?: settings.offdayOvertimeMultiplierBp,
+                parsedWorkdayOvertimeRate ?: settings.workdayOvertimeHourlyRateCents,
+                parsedOffdayOvertimeRate ?: settings.offdayOvertimeHourlyRateCents,
+            )
+        },
+    ) {
+        IosSectionHeader(text = "加班口径", trailing = "之后可修改")
+        IosGroup {
+            Column(modifier = Modifier.padding(WorkLedgerTokens.CardPadding)) {
+                IosSegmentedControl(
+                    options = OvertimeMode.entries.toList(),
+                    selected = overtimeMode,
+                    label = OvertimeMode::label,
+                    onSelect = { overtimeMode = it },
+                    optionTag = { option -> "overtime_mode_${option.name}" },
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = when (overtimeMode) {
+                        OvertimeMode.FOLLOW_STANDARD ->
+                            "每天超过标准工时的部分算加班，与现在完全一致"
+
+                        OvertimeMode.CYCLE_THRESHOLD ->
+                            "整个工资周期累计超过阈值的那部分算加班"
+
+                        OvertimeMode.MANUAL ->
+                            "不自动推算，只认记一笔里手填的加班时长"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IosSecondaryLabel,
+                )
+            }
+        }
+
+        if (overtimeMode != OvertimeMode.FOLLOW_STANDARD) {
+            Spacer(Modifier.height(12.dp))
+            OvertimeNoticeCard(
+                mode = overtimeMode,
+                automaticDayCount = automaticDayCount,
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+        when (overtimeMode) {
+            OvertimeMode.FOLLOW_STANDARD -> {
+                IosSectionHeader(text = "标准工时", trailing = "来自「工时与班次」")
+                IosGroup {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "每天标准工时",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = IosLabel,
+                            )
+                            Text(
+                                text = WorkLedgerMath.formatHoursWithUnit(
+                                    settings.standardMinutes,
+                                ) + " · 超过部分自动算加班",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IosSecondaryLabel,
+                            )
+                        }
+                        Text(
+                            text = "修改",
+                            modifier = Modifier
+                                .testTag("overtime_open_work_settings")
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "前往工时与班次修改标准工时",
+                                    onClick = onOpenWorkSettings,
+                                )
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = IosBlue,
+                        )
+                    }
+                    IosDivider(startPadding = 16.dp)
+                    Text(
+                        text = "工作日：每周 ${settings.workdays.size} 天 · " +
+                            weekdayOptions
+                                .filter { (day, _) -> day in settings.workdays }
+                                .joinToString("") { (_, label) -> label },
+                        modifier = Modifier.padding(
+                            horizontal = 16.dp,
+                            vertical = 12.dp,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IosSecondaryLabel,
+                    )
+                }
+            }
+
+            OvertimeMode.CYCLE_THRESHOLD -> {
+                IosSectionHeader(text = "周期阈值", trailing = cycle.label)
+                IosGroup {
+                    Column(
+                        modifier = Modifier.padding(WorkLedgerTokens.CardPadding),
+                    ) {
+                        LedgerTextField(
+                            value = manualThresholdText,
+                            onValueChange = {
+                                if (it.length <= 7) manualThresholdText = it
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("overtime_threshold_input"),
+                            label = "阈值",
+                            suffixText = "小时",
+                            placeholder = WorkLedgerMath.formatHours(
+                                autoThresholdMinutes,
+                            ),
+                            supportingText = if (!thresholdValid) {
+                                "请输入有效小时数"
+                            } else if (parsedManualThreshold == 0) {
+                                "留空按 ${WorkLedgerMath.formatHoursWithUnit(
+                                    autoThresholdMinutes,
+                                )} 自动推算（" +
+                                    "${WorkLedgerMath.formatHoursWithUnit(
+                                        settings.standardMinutes,
+                                    )} × $plannedDays 个计划工作日）"
+                            } else {
+                                "已固定为 ${WorkLedgerMath.formatHoursWithUnit(
+                                    parsedManualThreshold,
+                                )}，不再随排班变化"
+                            },
+                            isError = !thresholdValid,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done,
+                            ),
+                        )
+                    }
+                    IosDivider(startPadding = 16.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("overtime_rest_days_row")
+                            .clickable(
+                                role = Role.Switch,
+                                onClickLabel = "休息日工时计入阈值",
+                            ) {
+                                restDaysCount = !restDaysCount
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "休息日工时计入阈值",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = IosLabel,
+                            )
+                            Text(
+                                text = if (restDaysCount) {
+                                    "休息日工时也会消耗阈值池"
+                                } else {
+                                    "默认不进池，仍全额按休息日倍率"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IosSecondaryLabel,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        LedgerSwitch(
+                            checked = restDaysCount,
+                            onCheckedChange = null,
+                        )
+                    }
+                    IosDivider(startPadding = 16.dp)
+                    Text(
+                        text = "法定节假日工时始终不进池，按节假日倍率单独计算",
+                        modifier = Modifier.padding(
+                            horizontal = 16.dp,
+                            vertical = 12.dp,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IosSecondaryLabel,
+                    )
+                }
+            }
+
+            OvertimeMode.MANUAL -> {
+                IosSectionHeader(text = "会发生什么")
+                IosGroup {
+                    Text(
+                        text = "记一笔里把「加班」留成自动时，这一天按 0 加班汇总；" +
+                            "只有手填的加班时长才会计入收入",
+                        modifier = Modifier.padding(
+                            horizontal = WorkLedgerTokens.CardPadding,
+                            vertical = 14.dp,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IosSecondaryLabel,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        IosSectionHeader(text = "本周期预算", trailing = cycle.label)
+        IosGroup {
+            OvertimeBudgetBlock(
+                usedMinutes = usedMinutes,
+                budgetMinutes = when (overtimeMode) {
+                    OvertimeMode.CYCLE_THRESHOLD ->
+                        parsedManualThreshold?.takeIf { it > 0 } ?: autoThresholdMinutes
+
+                    else -> autoThresholdMinutes
+                },
+                caption = when (overtimeMode) {
+                    OvertimeMode.FOLLOW_STANDARD ->
+                        "按每天 ${WorkLedgerMath.formatHoursWithUnit(
+                            settings.standardMinutes,
+                        )} × $plannedDays 个计划工作日推算"
+
+                    OvertimeMode.CYCLE_THRESHOLD ->
+                        "超出阈值的部分才计为加班，按日期先后分配"
+
+                    OvertimeMode.MANUAL -> "仅用于对照，不影响手填的加班时长"
+                },
+                testTag = "overtime_budget_block",
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+        IosSectionHeader(text = "加班工资", trailing = "固定时薪优先")
+        IosGroup {
+            OvertimeCompensationRow(
+                title = "工作日加班",
+                subtitle = when (overtimeMode) {
+                    OvertimeMode.FOLLOW_STANDARD -> "计划工作日超过标准工时的部分"
+                    OvertimeMode.CYCLE_THRESHOLD -> "周期内超出阈值的部分"
+                    OvertimeMode.MANUAL -> "按手填时长计算"
+                },
+                selectedBasisPoints = workdayMultiplier,
+                customValue = workdayMultiplierText,
+                fixedHourlyRateValue = workdayOvertimeRateText,
+                onSelect = {
+                    workdayMultiplier = it
+                    workdayMultiplierText =
+                        WorkLedgerMath.formatMultiplier(it).removeSuffix("×")
+                },
+                onCustomValueChange = { text ->
+                    workdayMultiplierText = text.take(6)
+                    WorkLedgerMath.parseMultiplierToBasisPoints(text)
+                        ?.let { workdayMultiplier = it }
+                },
+                onFixedHourlyRateChange = {
+                    workdayOvertimeRateText = it.take(12)
+                },
+                tagPrefix = "overtime_page_workday_multiplier",
+            )
+            IosDivider(startPadding = 16.dp)
+            OvertimeCompensationRow(
+                title = "休息日加班",
+                subtitle = when (overtimeMode) {
+                    OvertimeMode.FOLLOW_STANDARD -> "非计划工作日默认全部按加班计算"
+                    OvertimeMode.CYCLE_THRESHOLD ->
+                        if (restDaysCount) "进池后超出部分按倍率" else "不进池，全额按倍率"
+
+                    OvertimeMode.MANUAL -> "按手填时长计算"
+                },
+                selectedBasisPoints = offdayMultiplier,
+                customValue = offdayMultiplierText,
+                fixedHourlyRateValue = offdayOvertimeRateText,
+                onSelect = {
+                    offdayMultiplier = it
+                    offdayMultiplierText =
+                        WorkLedgerMath.formatMultiplier(it).removeSuffix("×")
+                },
+                onCustomValueChange = { text ->
+                    offdayMultiplierText = text.take(6)
+                    WorkLedgerMath.parseMultiplierToBasisPoints(text)
+                        ?.let { offdayMultiplier = it }
+                },
+                onFixedHourlyRateChange = {
+                    offdayOvertimeRateText = it.take(12)
+                },
+                tagPrefix = "overtime_page_offday_multiplier",
+            )
+        }
+
+        if (!valid) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "请检查加班工资与阈值",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = IosRed,
+                textAlign = TextAlign.Center,
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "仅按本机记录估算，不含社保与个税",
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = IosSecondaryLabel,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/**
+ * 阈值档与手动档的生效提示。
+ *
+ * v1.2.6 不会让这两档参与金额计算，必须明说，否则用户会以为已经生效。
+ */
+@Composable
+private fun OvertimeNoticeCard(
+    mode: OvertimeMode,
+    automaticDayCount: Int,
+) {
+    val title = when (mode) {
+        OvertimeMode.FOLLOW_STANDARD -> ""
+        OvertimeMode.CYCLE_THRESHOLD -> "阈值口径将在后续版本生效"
+        OvertimeMode.MANUAL -> "手动口径将在后续版本生效"
+    }
+    val detail = when (mode) {
+        OvertimeMode.FOLLOW_STANDARD -> ""
+        OvertimeMode.CYCLE_THRESHOLD ->
+            "设置会保存下来；当前版本仍按「跟随工时」汇总金额"
+
+        OvertimeMode.MANUAL ->
+            "设置会保存下来；当前版本仍按「跟随工时」汇总金额" +
+                if (automaticDayCount > 0) {
+                    "。本周期有 $automaticDayCount 天是「自动」加班"
+                } else {
+                    ""
+                }
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("overtime_mode_notice"),
+        shape = RoundedCornerShape(WorkLedgerTokens.InnerRadius),
+        color = IosOrangeSoft,
+        border = BorderStroke(1.dp, IosOrange.copy(alpha = 0.16f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(IosOrange),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "!",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                )
+            }
+            Spacer(Modifier.width(9.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = IosLabel,
+                )
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IosSecondaryLabel,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OvertimeBudgetBlock(
+    usedMinutes: Int,
+    budgetMinutes: Int,
+    caption: String,
+    testTag: String,
+) {
+    val over = budgetMinutes > 0 && usedMinutes > budgetMinutes
+    val fraction = if (budgetMinutes > 0) {
+        (usedMinutes.toDouble() / budgetMinutes.toDouble()).coerceIn(0.0, 1.0)
+    } else {
+        0.0
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+            .padding(WorkLedgerTokens.CardPadding),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Text(
+                text = "已用工时",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+            )
+            Text(
+                text = WorkLedgerMath.formatHoursWithUnit(usedMinutes),
+                style = MaterialTheme.typography.titleMedium,
+                color = IosLabel,
+            )
+            Text(
+                text = " / ${WorkLedgerMath.formatHoursWithUnit(budgetMinutes)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = IosSecondaryLabel,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(IosFill),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction.toFloat())
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (over) IosOrange else IosBlue),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = if (over) {
+                "已超 ${WorkLedgerMath.formatHoursWithUnit(
+                    usedMinutes - budgetMinutes,
+                )} · $caption"
+            } else {
+                "$caption · 还剩 ${WorkLedgerMath.formatHoursWithUnit(
+                    (budgetMinutes - usedMinutes).coerceAtLeast(0),
+                )}"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = IosSecondaryLabel,
+        )
+    }
+}
 
 @Composable
 fun WorkSettingsScreen(

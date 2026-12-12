@@ -151,38 +151,39 @@ class MiuixOffOnScreenshotTest {
                             .fillMaxSize()
                             .background(SystemBackground),
                     ) {
-                        IncomeSettingsScreen(
+                        OvertimeSettingsScreen(
                             settings = settings.copy(
                                 miuixExperimentalEnabled = miuixEnabled,
                             ),
                             today = LocalDate.of(2026, 11, 2),
                             onBack = {},
-                            onSave = {},
+                            onOpenWorkSettings = {},
+                            onSave = { _, _, _, _, _, _, _ -> },
                         )
                     }
                 }
             }
         }
 
-        composeRule.onNodeWithTag("workday_multiplier_custom")
+        composeRule.onNodeWithTag("overtime_page_workday_multiplier_custom")
             .performScrollTo()
         capture("ledger-income-overtime-multiplier-off.png")
-        composeRule.onNodeWithTag("workday_multiplier_fixed_hourly_rate")
+        composeRule.onNodeWithTag("overtime_page_workday_multiplier_fixed_hourly_rate")
             .performScrollTo()
             .performTextInput("25")
-        composeRule.onNodeWithTag("workday_multiplier_fixed_rate_summary")
+        composeRule.onNodeWithTag("overtime_page_workday_multiplier_fixed_rate_summary")
             .performScrollTo()
         capture("ledger-income-overtime-fixed-off.png")
 
         composeRule.runOnIdle { miuixEnabled = true }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("workday_multiplier_custom")
+        composeRule.onNodeWithTag("overtime_page_workday_multiplier_custom")
             .performScrollTo()
         capture("ledger-income-overtime-multiplier-on.png")
-        composeRule.onNodeWithTag("workday_multiplier_fixed_hourly_rate")
+        composeRule.onNodeWithTag("overtime_page_workday_multiplier_fixed_hourly_rate")
             .performScrollTo()
             .performTextInput("25")
-        composeRule.onNodeWithTag("workday_multiplier_fixed_rate_summary")
+        composeRule.onNodeWithTag("overtime_page_workday_multiplier_fixed_rate_summary")
             .performScrollTo()
         capture("ledger-income-overtime-fixed-on.png")
     }

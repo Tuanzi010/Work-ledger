@@ -144,6 +144,7 @@ class MiuixMainScreenshotTest {
                                     onOpenProfiles = {},
                                     onOpenIncomeSettings = {},
                                     onOpenIncomeAdjustments = {},
+                                    onOpenOvertimeSettings = {},
                                     onOpenWorkSettings = {},
                                     onOpenShiftTemplates = {},
                                     onOpenRotation = {},

@@ -84,6 +84,7 @@ import com.workledger.app.domain.LeaveType
 import com.workledger.app.domain.MonthInsight
 import com.workledger.app.domain.MonthSummary
 import com.workledger.app.domain.NoAttendanceBatch
+import com.workledger.app.domain.OvertimeMode
 import com.workledger.app.domain.PreviousWorkDay
 import com.workledger.app.domain.PayCycle
 import com.workledger.app.domain.PayrollSettlement
@@ -3182,6 +3183,7 @@ class WorkLedgerViewModel(
         weeklySalaryCents: Int,
         weekStartsOn: DayOfWeek,
         dynamicColorEnabled: Boolean,
+        overtimeMode: OvertimeMode,
     ) {
         saveSettings(
             standardMinutes = standardMinutes,
@@ -3195,6 +3197,7 @@ class WorkLedgerViewModel(
             weeklySalaryCents = weeklySalaryCents,
             weekStartsOn = weekStartsOn,
             dynamicColorEnabled = dynamicColorEnabled,
+            overtimeMode = overtimeMode,
         )
     }
 
@@ -3356,6 +3359,38 @@ class WorkLedgerViewModel(
                 if (error is CancellationException) throw error
                 failSettingsSave("收入设置", "收入设置保存失败，请重试")
                 _events.emit(LedgerEvent.Error("收入设置保存失败，请重试"))
+            }
+        }
+    }
+
+    fun updateOvertimeSettings(
+        overtimeMode: OvertimeMode,
+        overtimeCycleThresholdMinutes: Int,
+        overtimeRestDaysCountTowardThreshold: Boolean,
+        workdayOvertimeMultiplierBp: Int,
+        offdayOvertimeMultiplierBp: Int,
+        workdayOvertimeHourlyRateCents: Int,
+        offdayOvertimeHourlyRateCents: Int,
+    ) {
+        beginSettingsSave("加班设置")
+        viewModelScope.launch {
+            runCatching {
+                settingsRepository.saveOvertimeSettings(
+                    overtimeMode = overtimeMode,
+                    overtimeCycleThresholdMinutes = overtimeCycleThresholdMinutes,
+                    overtimeRestDaysCountTowardThreshold =
+                        overtimeRestDaysCountTowardThreshold,
+                    workdayOvertimeMultiplierBp = workdayOvertimeMultiplierBp,
+                    offdayOvertimeMultiplierBp = offdayOvertimeMultiplierBp,
+                    workdayOvertimeHourlyRateCents = workdayOvertimeHourlyRateCents,
+                    offdayOvertimeHourlyRateCents = offdayOvertimeHourlyRateCents,
+                )
+            }.onSuccess {
+                finishSettingsSave("加班设置", announce = true)
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                failSettingsSave("加班设置", "加班设置保存失败，请重试")
+                _events.emit(LedgerEvent.Error("加班设置保存失败，请重试"))
             }
         }
     }
@@ -3915,6 +3950,7 @@ class WorkLedgerViewModel(
         timeRoundingMinutes: Int = 5,
         dayEditorPresentation: DayEditorPresentation = DayEditorPresentation.HALF,
         dynamicColorEnabled: Boolean = false,
+        overtimeMode: OvertimeMode? = null,
     ) {
         viewModelScope.launch {
             if (workdays.isEmpty()) {
@@ -3938,6 +3974,7 @@ class WorkLedgerViewModel(
                     timeRoundingMinutes = timeRoundingMinutes,
                     dayEditorPresentation = dayEditorPresentation,
                     dynamicColorEnabled = dynamicColorEnabled,
+                    overtimeMode = overtimeMode,
                 )
             }.onFailure { error ->
                 if (error is CancellationException) throw error

@@ -20,6 +20,7 @@ import com.workledger.app.domain.IncomeAdjustmentType
 import com.workledger.app.domain.LeavePortion
 import com.workledger.app.domain.LeaveType
 import com.workledger.app.domain.LiquidGlassIntensity
+import com.workledger.app.domain.OvertimeMode
 import com.workledger.app.domain.PayrollSettlement
 import com.workledger.app.domain.PayrollSettlementLine
 import com.workledger.app.domain.PayrollSettlementLineCategory
@@ -128,6 +129,9 @@ object BackupCodec {
         "weekStartsOn" to "周起始日",
         "rotationSequence" to "轮班计划",
         "goalPeriodMode" to "目标周期口径",
+        "overtimeMode" to "加班口径",
+        "overtimeCycleThresholdMinutes" to "加班周期阈值",
+        "overtimeRestDaysCountTowardThreshold" to "休息日计入加班阈值",
         "recordTemplates" to "记录模板数据",
         "payrollSettlements" to "工资结算记录",
         "customIncomeRules" to "自定义津贴与扣款",
@@ -531,6 +535,15 @@ object BackupCodec {
             "offdayOvertimeHourlyRateCents",
             settings.offdayOvertimeHourlyRateCents,
         )
+        .put("overtimeMode", settings.overtimeMode.name)
+        .put(
+            "overtimeCycleThresholdMinutes",
+            settings.overtimeCycleThresholdMinutes,
+        )
+        .put(
+            "overtimeRestDaysCountTowardThreshold",
+            settings.overtimeRestDaysCountTowardThreshold,
+        )
         .put("holidayPay", holidayPayToJson(settings.holidayPay))
         .put("fixedAllowanceCents", settings.fixedAllowanceCents)
         .put("attendanceBonusCents", settings.attendanceBonusCents)
@@ -736,6 +749,13 @@ object BackupCodec {
                 json.optInt("workdayOvertimeHourlyRateCents", 0),
             offdayOvertimeHourlyRateCents =
                 json.optInt("offdayOvertimeHourlyRateCents", 0),
+            overtimeMode = OvertimeMode.fromStored(json.optString("overtimeMode")),
+            overtimeCycleThresholdMinutes =
+                json.optInt("overtimeCycleThresholdMinutes", 0),
+            overtimeRestDaysCountTowardThreshold = json.optBoolean(
+                "overtimeRestDaysCountTowardThreshold",
+                false,
+            ),
             holidayPay = holidayPayFromJson(json.optJSONObject("holidayPay")),
             fixedAllowanceCents = json.requiredInt("fixedAllowanceCents"),
             attendanceBonusCents = json.requiredInt("attendanceBonusCents"),
@@ -886,6 +906,11 @@ object BackupCodec {
             0..WorkLedgerMath.MAX_HOURLY_RATE_CENTS
         ) {
             throw BackupFormatException("备份中的自定义加班工资超出范围")
+        }
+        if (settings.overtimeCycleThresholdMinutes !in
+            0..WorkLedgerMath.MAX_TARGET_MINUTES
+        ) {
+            throw BackupFormatException("备份中的加班周期阈值超出范围")
         }
         if (settings.holidayPay.multiplierBp !in
             HolidayPaySettings.MIN_MULTIPLIER_BP..HolidayPaySettings.MAX_MULTIPLIER_BP

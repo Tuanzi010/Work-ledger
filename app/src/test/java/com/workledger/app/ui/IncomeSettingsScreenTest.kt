@@ -108,7 +108,7 @@ class IncomeSettingsScreenTest {
     }
 
     @Test
-    fun fixedWorkdayOvertimeRateIsSavedIndependentlyFromBaseHourlyRate() {
+    fun overtimePayIsReadOnlyOnIncomePageAndKeepsSavedValues() {
         var saved: UserSettings? = null
         composeRule.setContent {
             WorkLedgerTheme {
@@ -116,6 +116,9 @@ class IncomeSettingsScreenTest {
                     settings = UserSettings(
                         onboardingComplete = true,
                         hourlyRateCents = 3_000,
+                        workdayOvertimeMultiplierBp = 150,
+                        offdayOvertimeMultiplierBp = 200,
+                        workdayOvertimeHourlyRateCents = 2_500,
                     ),
                     today = LocalDate.of(2026, 11, 2),
                     onBack = {},
@@ -124,32 +127,31 @@ class IncomeSettingsScreenTest {
             }
         }
 
-        composeRule.onNodeWithTag("workday_multiplier_fixed_hourly_rate")
+        // 加班工资已整体移到「加班」页，收入页不再出现任何编辑入口。
+        composeRule.onNodeWithTag("income_overtime_workday_summary")
             .performScrollTo()
-            .performTextInput("25")
-        composeRule.onNodeWithText("当前按自定义时薪计算").assertIsDisplayed()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("income_overtime_offday_summary")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("income_overtime_moved_hint")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("workday_multiplier_150").assertDoesNotExist()
         composeRule.onNodeWithTag("workday_multiplier_custom").assertDoesNotExist()
-
-        composeRule.onNodeWithTag("workday_multiplier_fixed_hourly_rate")
-            .performTextClearance()
-        composeRule.onNodeWithTag("workday_multiplier_150").assertExists()
-        composeRule.onNodeWithTag("workday_multiplier_custom").assertExists()
-
-        composeRule.onNodeWithTag("workday_multiplier_custom")
-            .performScrollTo()
-            .performTextClearance()
-        composeRule.onNodeWithTag("workday_multiplier_fixed_hourly_rate")
-            .performScrollTo()
-            .performTextInput("25")
+        composeRule.onNodeWithTag("workday_multiplier_fixed_hourly_rate").assertDoesNotExist()
+        composeRule.onNodeWithTag("offday_multiplier_200").assertDoesNotExist()
         composeRule.onNodeWithTag("save_income_settings").performClick()
         composeRule.waitForIdle()
 
         assertNotNull(saved)
         val updated = requireNotNull(saved)
         assertEquals(3_000, updated.hourlyRateCents)
+        // 收入页保存不能改写任何加班工资字段。
         assertEquals(2_500, updated.workdayOvertimeHourlyRateCents)
         assertEquals(0, updated.offdayOvertimeHourlyRateCents)
+        assertEquals(150, updated.workdayOvertimeMultiplierBp)
+        assertEquals(200, updated.offdayOvertimeMultiplierBp)
     }
 
     @Test

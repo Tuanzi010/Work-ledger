@@ -172,6 +172,11 @@ object BackupComparator {
             incoming.workdayOvertimeHourlyRateCents ||
             current.offdayOvertimeHourlyRateCents !=
             incoming.offdayOvertimeHourlyRateCents ||
+            current.overtimeMode != incoming.overtimeMode ||
+            current.overtimeCycleThresholdMinutes !=
+            incoming.overtimeCycleThresholdMinutes ||
+            current.overtimeRestDaysCountTowardThreshold !=
+            incoming.overtimeRestDaysCountTowardThreshold ||
             current.fixedAllowanceCents != incoming.fixedAllowanceCents ||
             current.attendanceBonusCents != incoming.attendanceBonusCents ||
             current.mealAllowanceCents != incoming.mealAllowanceCents ||

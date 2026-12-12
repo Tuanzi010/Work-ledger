@@ -17,6 +17,7 @@ enum class ProfileRoute {
     PROFILES,
     INCOME,
     INCOME_ADJUSTMENTS,
+    OVERTIME,
     WORK,
     SHIFT_TEMPLATES,
     TEMPLATE_EDITOR,

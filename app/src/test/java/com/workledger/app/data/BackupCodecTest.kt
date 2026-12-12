@@ -20,6 +20,7 @@ import com.workledger.app.domain.IncomeAdjustmentType
 import com.workledger.app.domain.LeavePortion
 import com.workledger.app.domain.LeaveType
 import com.workledger.app.domain.LiquidGlassIntensity
+import com.workledger.app.domain.OvertimeMode
 import com.workledger.app.domain.PayrollSettlement
 import com.workledger.app.domain.PayrollSettlementLine
 import com.workledger.app.domain.PayrollSettlementLineCategory
@@ -33,6 +34,7 @@ import com.workledger.app.domain.ThemeMode
 import com.workledger.app.domain.TimeEntryMode
 import com.workledger.app.domain.UserSettings
 import com.workledger.app.domain.WorkDay
+import com.workledger.app.domain.WorkLedgerMath
 import com.workledger.app.domain.WorkProfile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1257,5 +1259,64 @@ class BackupCodecTest {
         val restored = BackupCodec.decode(legacy.toString())
         assertEquals(0, restored.settings.dailySalaryCents)
         assertEquals(IncomeMode.DAILY, restored.settings.incomeMode)
+    }
+
+    @Test
+    fun overtimeSettingsRoundTripInFullAndSettingsOnlyBackups() {
+        val base = sampleBackup()
+        val settings = base.settings.copy(
+            overtimeMode = OvertimeMode.CYCLE_THRESHOLD,
+            overtimeCycleThresholdMinutes = 10_560,
+            overtimeRestDaysCountTowardThreshold = true,
+        )
+
+        val full = BackupCodec.decode(
+            BackupCodec.encode(base.copy(settings = settings)),
+        )
+        val settingsOnly = BackupCodec.decode(
+            BackupCodec.encode(
+                base.copy(
+                    settings = settings,
+                    backupScope = BackupScope.SETTINGS_ONLY,
+                ),
+            ),
+        )
+
+        assertEquals(OvertimeMode.CYCLE_THRESHOLD, full.settings.overtimeMode)
+        assertEquals(10_560, full.settings.overtimeCycleThresholdMinutes)
+        assertTrue(full.settings.overtimeRestDaysCountTowardThreshold)
+        assertEquals(OvertimeMode.CYCLE_THRESHOLD, settingsOnly.settings.overtimeMode)
+        assertEquals(10_560, settingsOnly.settings.overtimeCycleThresholdMinutes)
+        assertTrue(settingsOnly.settings.overtimeRestDaysCountTowardThreshold)
+    }
+
+    @Test
+    fun olderBackupWithoutOvertimeSettingsDefaultsToFollowStandard() {
+        val root = JSONObject(BackupCodec.encode(sampleBackup()))
+        val settings = root.getJSONObject("settings")
+        settings.remove("overtimeMode")
+        settings.remove("overtimeCycleThresholdMinutes")
+        settings.remove("overtimeRestDaysCountTowardThreshold")
+
+        val decoded = BackupCodec.decode(root.toString())
+
+        assertEquals(OvertimeMode.FOLLOW_STANDARD, decoded.settings.overtimeMode)
+        assertEquals(0, decoded.settings.overtimeCycleThresholdMinutes)
+        assertFalse(decoded.settings.overtimeRestDaysCountTowardThreshold)
+        // 缺失的设置要出现在恢复预览里，否则用户不知道口径被静默重置了。
+        assertTrue(decoded.defaultedFields.contains("加班口径"))
+        assertTrue(decoded.defaultedFields.contains("加班周期阈值"))
+        assertTrue(decoded.defaultedFields.contains("休息日计入加班阈值"))
+    }
+
+    @Test
+    fun decode_rejectsOvertimeThresholdOutOfRange() {
+        val root = JSONObject(BackupCodec.encode(sampleBackup()))
+        root.getJSONObject("settings")
+            .put("overtimeCycleThresholdMinutes", WorkLedgerMath.MAX_TARGET_MINUTES + 1)
+
+        assertThrows(BackupFormatException::class.java) {
+            BackupCodec.decode(root.toString())
+        }
     }
 }

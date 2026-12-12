@@ -113,6 +113,7 @@ import com.workledger.app.ui.LocalLiquidGlassIntensity
 import com.workledger.app.ui.LocalLiquidGlassRenderQuality
 import com.workledger.app.ui.LocalBottomBarBackgroundOpacity
 import com.workledger.app.ui.MainTab
+import com.workledger.app.ui.OvertimeSettingsScreen
 import com.workledger.app.ui.ProfileRoute
 import com.workledger.app.ui.ProfileArchiveImportPreview
 import com.workledger.app.ui.ProfileArchiveImportSheet
@@ -1835,6 +1836,9 @@ private fun WorkLedgerRoot(
                                 onOpenIncomeAdjustments = {
                                     openProfileRoute(ProfileRoute.INCOME_ADJUSTMENTS)
                                 },
+                                onOpenOvertimeSettings = {
+                                    openProfileRoute(ProfileRoute.OVERTIME)
+                                },
                                 onOpenWorkSettings = {
                                     openProfileRoute(ProfileRoute.WORK)
                                 },
@@ -2168,6 +2172,32 @@ private fun WorkLedgerRoot(
                                     onSave = viewModel::saveIncomeAdjustment,
                                     onDelete = viewModel::deleteIncomeAdjustment,
                                 )
+
+                            ProfileRoute.OVERTIME -> OvertimeSettingsScreen(
+                                settings = state.settings,
+                                today = state.today,
+                                calendarOverrides = state.overridesByDate,
+                                cycleRecords = state.cycleRecords,
+                                onBack = ::closeProfileSubpage,
+                                onOpenWorkSettings = {
+                                    openProfileRoute(ProfileRoute.WORK)
+                                },
+                                onSave = { overtimeMode, thresholdMinutes,
+                                    restDaysCount, workdayMultiplier,
+                                    offdayMultiplier, workdayRate, offdayRate ->
+                                    viewModel.updateOvertimeSettings(
+                                        overtimeMode = overtimeMode,
+                                        overtimeCycleThresholdMinutes = thresholdMinutes,
+                                        overtimeRestDaysCountTowardThreshold =
+                                            restDaysCount,
+                                        workdayOvertimeMultiplierBp = workdayMultiplier,
+                                        offdayOvertimeMultiplierBp = offdayMultiplier,
+                                        workdayOvertimeHourlyRateCents = workdayRate,
+                                        offdayOvertimeHourlyRateCents = offdayRate,
+                                    )
+                                    closeProfileSubpage()
+                                },
+                            )
 
                             ProfileRoute.WORK -> WorkSettingsScreen(
                                 settings = state.settings,

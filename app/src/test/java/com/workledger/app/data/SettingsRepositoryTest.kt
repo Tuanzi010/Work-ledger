@@ -15,6 +15,7 @@ import com.workledger.app.domain.CustomIncomeRule
 import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.HolidayPaySettings
 import com.workledger.app.domain.LiquidGlassIntensity
+import com.workledger.app.domain.OvertimeMode
 import com.workledger.app.domain.PayrollSettlement
 import com.workledger.app.domain.PayrollSettlementLine
 import com.workledger.app.domain.PayrollSettlementLineCategory
@@ -24,6 +25,7 @@ import com.workledger.app.domain.SurfaceOpacity
 import com.workledger.app.domain.ThemeMode
 import com.workledger.app.domain.TimeEntryMode
 import com.workledger.app.domain.UserSettings
+import com.workledger.app.domain.WorkLedgerMath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1247,6 +1249,117 @@ class SettingsRepositoryTest {
 
             assertEquals(0, settings.dailySalaryCents)
             assertFalse(settings.copy(dailySalaryCents = 0).hasIncomeConfigured)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun overtimeSettingsPersistAndSurviveRepositoryRecreation() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-overtime-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val repository = SettingsRepository(store)
+            repository.saveSetup(
+                standardMinutes = 480,
+                workdays = setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY),
+                defaultShift = ShiftType.DAY,
+            )
+            repository.saveOvertimeSettings(
+                overtimeMode = OvertimeMode.CYCLE_THRESHOLD,
+                overtimeCycleThresholdMinutes = 10_560,
+                overtimeRestDaysCountTowardThreshold = true,
+                workdayOvertimeMultiplierBp = 175,
+                offdayOvertimeMultiplierBp = 250,
+                workdayOvertimeHourlyRateCents = 2_500,
+                offdayOvertimeHourlyRateCents = 3_500,
+            )
+
+            val recreated = SettingsRepository(store)
+            val saved = recreated.settings.first()
+            assertEquals(OvertimeMode.CYCLE_THRESHOLD, saved.overtimeMode)
+            assertEquals(10_560, saved.overtimeCycleThresholdMinutes)
+            assertTrue(saved.overtimeRestDaysCountTowardThreshold)
+            assertEquals(175, saved.workdayOvertimeMultiplierBp)
+            assertEquals(250, saved.offdayOvertimeMultiplierBp)
+            assertEquals(2_500, saved.workdayOvertimeHourlyRateCents)
+            assertEquals(3_500, saved.offdayOvertimeHourlyRateCents)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun overtimeSettingsDefaultToFollowStandardWhenKeysAreMissing() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-overtime-default-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val settings = SettingsRepository(store).settings.first()
+
+            assertEquals(OvertimeMode.FOLLOW_STANDARD, settings.overtimeMode)
+            assertEquals(0, settings.overtimeCycleThresholdMinutes)
+            assertFalse(settings.overtimeRestDaysCountTowardThreshold)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun overtimeSettingsAreClampedToSupportedRanges() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val file = File(
+            context.cacheDir,
+            "settings-overtime-clamp-${UUID.randomUUID()}.preferences_pb",
+        )
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        try {
+            val repository = SettingsRepository(store)
+            repository.saveOvertimeSettings(
+                overtimeMode = OvertimeMode.MANUAL,
+                overtimeCycleThresholdMinutes = Int.MAX_VALUE,
+                overtimeRestDaysCountTowardThreshold = false,
+                workdayOvertimeMultiplierBp = 9_999,
+                offdayOvertimeMultiplierBp = 0,
+                workdayOvertimeHourlyRateCents = Int.MAX_VALUE,
+                offdayOvertimeHourlyRateCents = -5,
+            )
+
+            val saved = repository.settings.first()
+            assertEquals(OvertimeMode.MANUAL, saved.overtimeMode)
+            assertEquals(
+                WorkLedgerMath.MAX_TARGET_MINUTES,
+                saved.overtimeCycleThresholdMinutes,
+            )
+            assertEquals(500, saved.workdayOvertimeMultiplierBp)
+            assertEquals(100, saved.offdayOvertimeMultiplierBp)
+            assertEquals(
+                WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
+                saved.workdayOvertimeHourlyRateCents,
+            )
+            assertEquals(0, saved.offdayOvertimeHourlyRateCents)
         } finally {
             scope.cancel()
             file.delete()

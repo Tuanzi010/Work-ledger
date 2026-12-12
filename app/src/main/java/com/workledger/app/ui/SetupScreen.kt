@@ -9,6 +9,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,13 +54,16 @@ import androidx.compose.ui.unit.dp
 import com.workledger.app.R
 import com.workledger.app.domain.DayEditorPresentation
 import com.workledger.app.domain.IncomeMode
+import com.workledger.app.domain.OvertimeMode
 import com.workledger.app.domain.ShiftType
 import com.workledger.app.domain.WorkLedgerMath
 import com.workledger.app.ui.theme.ElevatedBackground
 import com.workledger.app.ui.theme.IosBlue
 import com.workledger.app.ui.theme.IosFill
 import com.workledger.app.ui.theme.IosLabel
+import com.workledger.app.ui.theme.IosOrange
 import com.workledger.app.ui.theme.IosSecondaryLabel
+import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
 import com.workledger.app.ui.theme.LocalReduceMotion
 import com.workledger.app.ui.theme.SystemBackground
@@ -83,6 +88,7 @@ fun SetupScreen(
         Int,
         DayOfWeek,
         Boolean,
+        OvertimeMode,
     ) -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
@@ -101,6 +107,9 @@ fun SetupScreen(
     var weekStartsOnName by rememberSaveable {
         mutableStateOf(DayOfWeek.MONDAY.name)
     }
+    var overtimeModeName by rememberSaveable {
+        mutableStateOf(OvertimeMode.FOLLOW_STANDARD.name)
+    }
     val selectedWorkdays = workdayValues
         .split(',')
         .mapNotNull(String::toIntOrNull)
@@ -116,6 +125,7 @@ fun SetupScreen(
     val selectedWeekStartsOn = DayOfWeek.entries
         .firstOrNull { it.name == weekStartsOnName }
         ?: DayOfWeek.MONDAY
+    val selectedOvertimeMode = OvertimeMode.fromStored(overtimeModeName)
     val parsedHourlyRateCents = WorkLedgerMath.parseMoneyToCents(
         hourlyRateText,
         WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
@@ -233,7 +243,7 @@ fun SetupScreen(
                         onNext = { step = 2 },
                     )
 
-                    else -> ThirdSetupStep(
+                    2 -> ThirdSetupStep(
                         selectedIncomeMode = selectedIncomeMode,
                         hourlyRateText = hourlyRateText,
                         dailySalaryText = dailySalaryText,
@@ -256,6 +266,14 @@ fun SetupScreen(
                         onWeeklySalaryChange = { weeklySalaryText = it.take(12) },
                         onWeekStartsOnChange = { weekStartsOnName = it.name },
                         onBack = { step = 1 },
+                        onNext = { step = 3 },
+                    )
+
+                    else -> FourthSetupStep(
+                        standardMinutes = standardMinutes,
+                        selectedOvertimeMode = selectedOvertimeMode,
+                        onOvertimeModeChange = { overtimeModeName = it.name },
+                        onBack = { step = 2 },
                         onSkip = {
                             onComplete(
                                 standardMinutes,
@@ -269,6 +287,7 @@ fun SetupScreen(
                                 0,
                                 selectedWeekStartsOn,
                                 dynamicColorEnabled,
+                                selectedOvertimeMode,
                             )
                         },
                         onComplete = {
@@ -284,6 +303,7 @@ fun SetupScreen(
                                 parsedWeeklySalaryCents ?: 0,
                                 selectedWeekStartsOn,
                                 dynamicColorEnabled,
+                                selectedOvertimeMode,
                             )
                         },
                     )
@@ -317,7 +337,7 @@ private fun SetupNavigation(step: Int) {
             color = IosLabel,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            repeat(3) { index ->
+            repeat(4) { index ->
                 Box(
                     modifier = Modifier
                         .width(28.dp)
@@ -607,8 +627,7 @@ private fun ThirdSetupStep(
     onWeeklySalaryChange: (String) -> Unit,
     onWeekStartsOnChange: (DayOfWeek) -> Unit,
     onBack: () -> Unit,
-    onSkip: () -> Unit,
-    onComplete: () -> Unit,
+    onNext: () -> Unit,
 ) {
     Column(modifier = Modifier.testTag("setup_income_step")) {
         SetupEyebrow("收入设置（可选）")
@@ -788,23 +807,11 @@ private fun ThirdSetupStep(
 
         Spacer(Modifier.height(24.dp))
         IosPrimaryButton(
-            label = "开始记账",
-            onClick = onComplete,
+            label = "下一步",
+            onClick = onNext,
             modifier = Modifier.testTag("setup_income_continue"),
             enabled = amountValid,
         )
-        TextButton(
-            onClick = onSkip,
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .testTag("setup_income_skip"),
-        ) {
-            Text(
-                text = "收入稍后再设，直接开始",
-                style = MaterialTheme.typography.labelMedium,
-                color = IosBlue,
-            )
-        }
         TextButton(
             onClick = onBack,
             modifier = Modifier
@@ -816,6 +823,187 @@ private fun ThirdSetupStep(
                 style = MaterialTheme.typography.labelMedium,
                 color = IosSecondaryLabel,
             )
+        }
+    }
+}
+
+/**
+ * 引导第 4 步：选加班口径。
+ *
+ * v1.2.6 只保存选择，阈值档与手动档不参与金额计算，
+ * 因此这里不出现任何金额或阈值输入，避免用户以为已经生效。
+ */
+@Composable
+private fun FourthSetupStep(
+    standardMinutes: Int,
+    selectedOvertimeMode: OvertimeMode,
+    onOvertimeModeChange: (OvertimeMode) -> Unit,
+    onBack: () -> Unit,
+    onSkip: () -> Unit,
+    onComplete: () -> Unit,
+) {
+    Column(modifier = Modifier.testTag("setup_overtime_step")) {
+        SetupEyebrow("加班口径（可选）")
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "加班怎么算，\n你说了算",
+            style = MaterialTheme.typography.displaySmall,
+            color = IosLabel,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "选一种口径，之后随时能改",
+            style = MaterialTheme.typography.bodyLarge,
+            color = IosSecondaryLabel,
+        )
+
+        Spacer(Modifier.height(26.dp))
+        IosSectionHeader(text = "加班口径")
+        IosGroup {
+            OvertimeMode.entries.forEachIndexed { index, mode ->
+                if (index != 0) IosDivider(startPadding = 16.dp)
+                OvertimeModeOptionRow(
+                    mode = mode,
+                    standardMinutes = standardMinutes,
+                    selected = mode == selectedOvertimeMode,
+                    onSelect = { onOvertimeModeChange(mode) },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        IosGroup {
+            Text(
+                text = "标准工时沿用第 1 步的 ${
+                    WorkLedgerMath.formatHoursWithUnit(standardMinutes)
+                }；想改去「我的 → 加班」",
+                modifier = Modifier
+                    .testTag("setup_overtime_hint")
+                    .padding(
+                        horizontal = WorkLedgerTokens.CardPadding,
+                        vertical = 14.dp,
+                    ),
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+        IosGroup {
+            Text(
+                text = "仅保存在本机，不上传、不联网",
+                modifier = Modifier.padding(
+                    horizontal = WorkLedgerTokens.CardPadding,
+                    vertical = 14.dp,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+        IosPrimaryButton(
+            label = "开始记账",
+            onClick = onComplete,
+            modifier = Modifier.testTag("setup_overtime_continue"),
+        )
+        TextButton(
+            onClick = onSkip,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .testTag("setup_overtime_skip"),
+        ) {
+            Text(
+                text = "跳过，之后再设",
+                style = MaterialTheme.typography.labelMedium,
+                color = IosBlue,
+            )
+        }
+        TextButton(
+            onClick = onBack,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .testTag("setup_overtime_back"),
+        ) {
+            Text(
+                text = "返回上一步",
+                style = MaterialTheme.typography.labelMedium,
+                color = IosSecondaryLabel,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OvertimeModeOptionRow(
+    mode: OvertimeMode,
+    standardMinutes: Int,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
+    val example = when (mode) {
+        OvertimeMode.FOLLOW_STANDARD ->
+            "例：标准 ${WorkLedgerMath.formatHoursWithUnit(standardMinutes)}，" +
+                "今天做 10h → 加班 2h"
+
+        OvertimeMode.CYCLE_THRESHOLD ->
+            "例：阈值 176h，本月做了 182h → 加班 6h"
+
+        OvertimeMode.MANUAL -> "适合按次申报加班的人"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("setup_overtime_mode_${mode.name}")
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onSelect,
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(22.dp)
+                .border(
+                    width = if (selected) 7.dp else 1.5.dp,
+                    color = if (selected) IosBlue else IosSeparator,
+                    shape = CircleShape,
+                ),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = mode.label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = IosLabel,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = when (mode) {
+                    OvertimeMode.FOLLOW_STANDARD -> "每天超过标准工时的部分算加班"
+                    OvertimeMode.CYCLE_THRESHOLD -> "整个工资周期累计超过阈值才算加班"
+                    OvertimeMode.MANUAL -> "不自动推算，只认每次手填的加班"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = IosSecondaryLabel,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = example,
+                style = MaterialTheme.typography.bodySmall,
+                color = IosTertiaryLabel,
+            )
+            if (mode != OvertimeMode.FOLLOW_STANDARD) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "当前版本只保存选择，金额仍按「跟随工时」汇总",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IosOrange,
+                )
+            }
         }
     }
 }

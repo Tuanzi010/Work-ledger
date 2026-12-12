@@ -119,7 +119,7 @@ class DailyPayScreenshotTest {
             SetupScreen(
                 dynamicColorEnabled = false,
                 onDynamicColorEnabledChange = {},
-                onComplete = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                onComplete = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
             )
         }
         composeRule.onNodeWithText("下一步").performScrollTo().performClick()

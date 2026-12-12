@@ -58,6 +58,23 @@ enum class GoalPeriodMode(val label: String) {
     }
 }
 
+/**
+ * 加班口径：决定「哪些工时算加班」。
+ *
+ * v1.2.6 只新增入口与设置，阈值档与手动档先只保存、不参与计算，
+ * 计算仍走 [WorkLedgerMath.effectiveOvertimeMinutes] 的现有逻辑。
+ */
+enum class OvertimeMode(val label: String) {
+    FOLLOW_STANDARD("跟随工时"),
+    CYCLE_THRESHOLD("周期阈值"),
+    MANUAL("纯手动");
+
+    companion object {
+        fun fromStored(value: String?): OvertimeMode =
+            values().firstOrNull { it.name == value } ?: FOLLOW_STANDARD
+    }
+}
+
 enum class IncomeAdjustmentType(
     val label: String,
     val isDeduction: Boolean,
@@ -452,6 +469,17 @@ data class UserSettings(
     val offdayOvertimeMultiplierBp: Int = 200,
     val workdayOvertimeHourlyRateCents: Int = 0,
     val offdayOvertimeHourlyRateCents: Int = 0,
+    /**
+     * 加班口径。v1.2.6 只保存用户的选择，金额计算仍按「跟随工时」执行。
+     */
+    val overtimeMode: OvertimeMode = OvertimeMode.FOLLOW_STANDARD,
+    /**
+     * 周期阈值分钟数；0 表示按「计划工作日 × 标准工时」自动推算。
+     * 仅在 [OvertimeMode.CYCLE_THRESHOLD] 下有意义。
+     */
+    val overtimeCycleThresholdMinutes: Int = 0,
+    /** 周期阈值口径下，休息日工时是否计入阈值池。 */
+    val overtimeRestDaysCountTowardThreshold: Boolean = false,
     val holidayPay: HolidayPaySettings = HolidayPaySettings(),
     val fixedAllowanceCents: Int = 0,
     val attendanceBonusCents: Int = 0,
