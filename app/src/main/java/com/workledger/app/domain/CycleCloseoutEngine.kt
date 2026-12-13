@@ -329,10 +329,21 @@ object CycleCloseoutEngine {
         } else {
             emptyList()
         }
+        // Same rule for split shift rates (v1.2.8): only an enabled switch
+        // participates, so upgrading never marks historical closeouts stale.
+        val splitShiftSignature = if (settings.splitShiftRatesEnabled) {
+            listOf(
+                "splitShift=1",
+                "dayRate=${settings.dayShiftHourlyRateCents}",
+                "nightRate=${settings.nightShiftHourlyRateCents}",
+            )
+        } else {
+            emptyList()
+        }
         return sha256(
             (
                 base + holidaySignature + weeklySignature + dailySignature +
-                    overtimeSignature
+                    overtimeSignature + splitShiftSignature
                 )
                 .joinToString("|"),
         )

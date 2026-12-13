@@ -169,6 +169,9 @@ class SettingsRepository(
         customIncomeRules: List<CustomIncomeRule> = emptyList(),
         workdayOvertimeHourlyRateCents: Int = 0,
         offdayOvertimeHourlyRateCents: Int = 0,
+        splitShiftRatesEnabled: Boolean = false,
+        dayShiftHourlyRateCents: Int = 0,
+        nightShiftHourlyRateCents: Int = 0,
         holidayPay: HolidayPaySettings = HolidayPaySettings(),
         goalPeriodMode: GoalPeriodMode = GoalPeriodMode.NATURAL_MONTH,
     ) {
@@ -194,6 +197,11 @@ class SettingsRepository(
                 offdayOvertimeHourlyRateCents =
                     offdayOvertimeHourlyRateCents
                         .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+                splitShiftRatesEnabled = splitShiftRatesEnabled,
+                dayShiftHourlyRateCents = dayShiftHourlyRateCents
+                    .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+                nightShiftHourlyRateCents = nightShiftHourlyRateCents
+                    .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
                 holidayPay = normalizeHolidayPay(holidayPay),
                 fixedAllowanceCents = fixedAllowanceCents
                     .coerceIn(0, WorkLedgerMath.MAX_MONEY_CENTS),
@@ -657,6 +665,14 @@ class SettingsRepository(
             offdayOvertimeHourlyRateCents =
                 (preferences[Keys.OFFDAY_OVERTIME_HOURLY_RATE_CENTS] ?: 0)
                     .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+            splitShiftRatesEnabled =
+                preferences[Keys.SPLIT_SHIFT_RATES_ENABLED] ?: false,
+            dayShiftHourlyRateCents =
+                (preferences[Keys.DAY_SHIFT_HOURLY_RATE_CENTS] ?: 0)
+                    .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
+            nightShiftHourlyRateCents =
+                (preferences[Keys.NIGHT_SHIFT_HOURLY_RATE_CENTS] ?: 0)
+                    .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS),
             overtimeMode = OvertimeMode.fromStored(
                 preferences[Keys.OVERTIME_MODE],
             ),
@@ -851,6 +867,14 @@ class SettingsRepository(
                 .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS)
         preferences[Keys.OFFDAY_OVERTIME_HOURLY_RATE_CENTS] =
             settings.offdayOvertimeHourlyRateCents
+                .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS)
+        preferences[Keys.SPLIT_SHIFT_RATES_ENABLED] =
+            settings.splitShiftRatesEnabled
+        preferences[Keys.DAY_SHIFT_HOURLY_RATE_CENTS] =
+            settings.dayShiftHourlyRateCents
+                .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS)
+        preferences[Keys.NIGHT_SHIFT_HOURLY_RATE_CENTS] =
+            settings.nightShiftHourlyRateCents
                 .coerceIn(0, WorkLedgerMath.MAX_HOURLY_RATE_CENTS)
         preferences[Keys.OVERTIME_MODE] = settings.overtimeMode.name
         preferences[Keys.OVERTIME_CYCLE_THRESHOLD_MINUTES] =
@@ -1098,6 +1122,12 @@ class SettingsRepository(
             intPreferencesKey("workday_overtime_hourly_rate_cents")
         val OFFDAY_OVERTIME_HOURLY_RATE_CENTS =
             intPreferencesKey("offday_overtime_hourly_rate_cents")
+        val SPLIT_SHIFT_RATES_ENABLED =
+            booleanPreferencesKey("split_shift_rates_enabled")
+        val DAY_SHIFT_HOURLY_RATE_CENTS =
+            intPreferencesKey("day_shift_hourly_rate_cents")
+        val NIGHT_SHIFT_HOURLY_RATE_CENTS =
+            intPreferencesKey("night_shift_hourly_rate_cents")
         val OVERTIME_MODE = stringPreferencesKey("overtime_mode")
         val OVERTIME_CYCLE_THRESHOLD_MINUTES =
             intPreferencesKey("overtime_cycle_threshold_minutes")

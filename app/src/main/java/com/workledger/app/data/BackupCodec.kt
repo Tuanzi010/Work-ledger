@@ -132,6 +132,9 @@ object BackupCodec {
         "overtimeMode" to "加班口径",
         "overtimeCycleThresholdMinutes" to "加班周期阈值",
         "overtimeRestDaysCountTowardThreshold" to "休息日计入加班阈值",
+        "splitShiftRatesEnabled" to "分班次工价",
+        "dayShiftHourlyRateCents" to "白班工价",
+        "nightShiftHourlyRateCents" to "夜班工价",
         "recordTemplates" to "记录模板数据",
         "payrollSettlements" to "工资结算记录",
         "customIncomeRules" to "自定义津贴与扣款",
@@ -535,6 +538,9 @@ object BackupCodec {
             "offdayOvertimeHourlyRateCents",
             settings.offdayOvertimeHourlyRateCents,
         )
+        .put("splitShiftRatesEnabled", settings.splitShiftRatesEnabled)
+        .put("dayShiftHourlyRateCents", settings.dayShiftHourlyRateCents)
+        .put("nightShiftHourlyRateCents", settings.nightShiftHourlyRateCents)
         .put("overtimeMode", settings.overtimeMode.name)
         .put(
             "overtimeCycleThresholdMinutes",
@@ -749,6 +755,12 @@ object BackupCodec {
                 json.optInt("workdayOvertimeHourlyRateCents", 0),
             offdayOvertimeHourlyRateCents =
                 json.optInt("offdayOvertimeHourlyRateCents", 0),
+            splitShiftRatesEnabled =
+                json.optBoolean("splitShiftRatesEnabled", false),
+            dayShiftHourlyRateCents =
+                json.optInt("dayShiftHourlyRateCents", 0),
+            nightShiftHourlyRateCents =
+                json.optInt("nightShiftHourlyRateCents", 0),
             overtimeMode = OvertimeMode.fromStored(json.optString("overtimeMode")),
             overtimeCycleThresholdMinutes =
                 json.optInt("overtimeCycleThresholdMinutes", 0),
@@ -906,6 +918,14 @@ object BackupCodec {
             0..WorkLedgerMath.MAX_HOURLY_RATE_CENTS
         ) {
             throw BackupFormatException("备份中的自定义加班工资超出范围")
+        }
+        if (
+            settings.dayShiftHourlyRateCents !in
+            0..WorkLedgerMath.MAX_HOURLY_RATE_CENTS ||
+            settings.nightShiftHourlyRateCents !in
+            0..WorkLedgerMath.MAX_HOURLY_RATE_CENTS
+        ) {
+            throw BackupFormatException("备份中的班次工价超出范围")
         }
         if (settings.overtimeCycleThresholdMinutes !in
             0..WorkLedgerMath.MAX_TARGET_MINUTES

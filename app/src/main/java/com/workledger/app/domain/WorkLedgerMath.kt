@@ -520,6 +520,21 @@ object WorkLedgerMath {
         return count
     }
 
+    /**
+     * 时薪模式下按班次取时薪（v1.2.8）。
+     *
+     * 总开关关闭或班次工价未填（0）时一律返回原时薪，
+     * 保证升级后与 v1.2.7 逐字节一致。
+     */
+    fun shiftHourlyRateCents(settings: UserSettings, shift: ShiftType): Int {
+        if (!settings.splitShiftRatesEnabled) return settings.hourlyRateCents
+        val specific = when (shift) {
+            ShiftType.DAY -> settings.dayShiftHourlyRateCents
+            ShiftType.NIGHT -> settings.nightShiftHourlyRateCents
+        }
+        return specific.takeIf { it > 0 } ?: settings.hourlyRateCents
+    }
+
     fun derivedHourlyRateCents(
         settings: UserSettings,
         plannedDays: Int,
@@ -675,6 +690,13 @@ object WorkLedgerMath {
         holidayPayMultiplierBp: Int? = null,
         isScheduledWorkday: Boolean = day.date.dayOfWeek in workdays,
         allocation: Pair<Int, Int>? = null,
+        /**
+         * 节假日分支用的时薪（v1.2.8）。
+         *
+         * 节假日不跟班次，[calculateDayIncomeForSettings] 传原时薪；
+         * 不传时退化为 [hourlyRateCents]，保持旧调用点行为不变。
+         */
+        holidayHourlyRateCents: Int? = null,
     ): DayIncome {
         if (day.status == DayStatus.LEAVE) {
             val paidMinutes = paidLeaveMinutes(
@@ -718,7 +740,8 @@ object WorkLedgerMath {
                 regularPayCents = 0,
                 overtimePayCents = payForMinutes(
                     minutes = holidayMinutes,
-                    hourlyRateCents = hourlyRateCents.coerceAtLeast(0),
+                    hourlyRateCents = (holidayHourlyRateCents ?: hourlyRateCents)
+                        .coerceAtLeast(0),
                     multiplierBp = holidayMultiplier,
                 ),
                 holidayPay = true,
@@ -777,7 +800,7 @@ object WorkLedgerMath {
                 day = day,
                 standardMinutes = settings.standardMinutes,
                 workdays = settings.workdays,
-                hourlyRateCents = settings.hourlyRateCents,
+                hourlyRateCents = shiftHourlyRateCents(settings, day.shift),
                 workdayOvertimeMultiplierBp = settings.workdayOvertimeMultiplierBp,
                 offdayOvertimeMultiplierBp = settings.offdayOvertimeMultiplierBp,
                 workdayOvertimeHourlyRateCents =
@@ -787,6 +810,7 @@ object WorkLedgerMath {
                 holidayPayMultiplierBp = holidayPayMultiplierBp,
                 isScheduledWorkday = scheduled,
                 allocation = allocation,
+                holidayHourlyRateCents = settings.hourlyRateCents,
             )
         }
         if (day.status == DayStatus.LEAVE) {

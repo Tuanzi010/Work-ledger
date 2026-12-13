@@ -3366,6 +3366,9 @@ class WorkLedgerViewModel(
                         updated.workdayOvertimeHourlyRateCents,
                     offdayOvertimeHourlyRateCents =
                         updated.offdayOvertimeHourlyRateCents,
+                    splitShiftRatesEnabled = updated.splitShiftRatesEnabled,
+                    dayShiftHourlyRateCents = updated.dayShiftHourlyRateCents,
+                    nightShiftHourlyRateCents = updated.nightShiftHourlyRateCents,
                     holidayPay = updated.holidayPay,
                     goalPeriodMode = updated.goalPeriodMode,
                 )

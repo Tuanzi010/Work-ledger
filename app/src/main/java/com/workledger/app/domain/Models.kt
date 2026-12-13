@@ -493,6 +493,15 @@ data class UserSettings(
     val workdayOvertimeHourlyRateCents: Int = 0,
     val offdayOvertimeHourlyRateCents: Int = 0,
     /**
+     * 分班次工价总开关（v1.2.8）。关闭时班次工价一律不参与计算。
+     * 仅在 [IncomeMode.HOURLY] 下有意义。
+     */
+    val splitShiftRatesEnabled: Boolean = false,
+    /** 白班时薪（分）；0 或留空表示沿用 [hourlyRateCents]。 */
+    val dayShiftHourlyRateCents: Int = 0,
+    /** 夜班时薪（分）；0 或留空表示沿用 [hourlyRateCents]。 */
+    val nightShiftHourlyRateCents: Int = 0,
+    /**
      * 加班口径。v1.2.6 只保存用户的选择，金额计算仍按「跟随工时」执行。
      */
     val overtimeMode: OvertimeMode = OvertimeMode.FOLLOW_STANDARD,

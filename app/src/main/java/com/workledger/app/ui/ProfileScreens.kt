@@ -467,6 +467,25 @@ fun IncomeSettingsScreen(
                 .orEmpty(),
         )
     }
+    var splitShiftRatesEnabled by remember(settings.splitShiftRatesEnabled) {
+        mutableStateOf(settings.splitShiftRatesEnabled)
+    }
+    var dayShiftRateText by remember(settings.dayShiftHourlyRateCents) {
+        mutableStateOf(
+            settings.dayShiftHourlyRateCents
+                .takeIf { it > 0 }
+                ?.let(WorkLedgerMath::formatHourlyRate)
+                .orEmpty(),
+        )
+    }
+    var nightShiftRateText by remember(settings.nightShiftHourlyRateCents) {
+        mutableStateOf(
+            settings.nightShiftHourlyRateCents
+                .takeIf { it > 0 }
+                ?.let(WorkLedgerMath::formatHourlyRate)
+                .orEmpty(),
+        )
+    }
     var dailySalaryText by remember(settings.dailySalaryCents) {
         mutableStateOf(
             settings.dailySalaryCents
@@ -549,6 +568,14 @@ fun IncomeSettingsScreen(
         hourlyRateText,
         WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
     )
+    val parsedDayShiftRateCents = parseOptionalMoney(
+        dayShiftRateText,
+        WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
+    )
+    val parsedNightShiftRateCents = parseOptionalMoney(
+        nightShiftRateText,
+        WorkLedgerMath.MAX_HOURLY_RATE_CENTS,
+    )
     val parsedMonthlySalaryCents = parseOptionalMoney(
         monthlySalaryText,
         WorkLedgerMath.MAX_MONEY_CENTS,
@@ -621,6 +648,8 @@ fun IncomeSettingsScreen(
         standardMinutes = settings.standardMinutes,
     )
     val valid = parsedHourlyRateCents != null &&
+        parsedDayShiftRateCents != null &&
+        parsedNightShiftRateCents != null &&
         parsedDailySalaryCents != null &&
         parsedMonthlySalaryCents != null &&
         parsedWeeklySalaryCents != null &&
@@ -642,6 +671,11 @@ fun IncomeSettingsScreen(
     val updatedSettings = settings.copy(
         incomeMode = mode,
         hourlyRateCents = parsedHourlyRateCents ?: settings.hourlyRateCents,
+        splitShiftRatesEnabled = splitShiftRatesEnabled,
+        dayShiftHourlyRateCents = parsedDayShiftRateCents
+            ?: settings.dayShiftHourlyRateCents,
+        nightShiftHourlyRateCents = parsedNightShiftRateCents
+            ?: settings.nightShiftHourlyRateCents,
         dailySalaryCents = parsedDailySalaryCents ?: settings.dailySalaryCents,
         monthlySalaryCents = parsedMonthlySalaryCents ?: settings.monthlySalaryCents,
         weeklySalaryCents = parsedWeeklySalaryCents ?: settings.weeklySalaryCents,
@@ -727,6 +761,78 @@ fun IncomeSettingsScreen(
                         placeholder = "",
                         isError = parsedHourlyRateCents == null,
                     )
+                    IosDivider(startPadding = 16.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("split_shift_rates_row")
+                            .clickable(
+                                role = Role.Switch,
+                                onClickLabel = "分班次工价",
+                            ) {
+                                splitShiftRatesEnabled = !splitShiftRatesEnabled
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "分班次工价",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = IosLabel,
+                            )
+                            Text(
+                                text = if (splitShiftRatesEnabled) {
+                                    "白班与夜班按各自工价计算"
+                                } else {
+                                    "白班夜班都按上面的时薪计算"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IosSecondaryLabel,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        LedgerSwitch(
+                            checked = splitShiftRatesEnabled,
+                            onCheckedChange = null,
+                            modifier = Modifier.testTag("split_shift_rates_switch"),
+                        )
+                    }
+                    if (splitShiftRatesEnabled) {
+                        IosDivider(startPadding = 16.dp)
+                        MoneySettingsField(
+                            title = "白班工价",
+                            subtitle = "留空则沿用上面的时薪",
+                            value = dayShiftRateText,
+                            onValueChange = { if (it.length <= 9) dayShiftRateText = it },
+                            tag = "day_shift_rate_input",
+                            suffix = "/ 小时",
+                            placeholder = "",
+                            isError = parsedDayShiftRateCents == null,
+                        )
+                        IosDivider(startPadding = 16.dp)
+                        MoneySettingsField(
+                            title = "夜班工价",
+                            subtitle = "留空则沿用上面的时薪",
+                            value = nightShiftRateText,
+                            onValueChange = { if (it.length <= 9) nightShiftRateText = it },
+                            tag = "night_shift_rate_input",
+                            suffix = "/ 小时",
+                            placeholder = "",
+                            isError = parsedNightShiftRateCents == null,
+                        )
+                        IosDivider(startPadding = 16.dp)
+                        Text(
+                            text = "加班仍按倍率或自定义加班工资计算，" +
+                                "班次工价只替换计算基数",
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp,
+                                vertical = 12.dp,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IosSecondaryLabel,
+                        )
+                    }
                 }
             }
 

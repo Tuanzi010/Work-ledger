@@ -172,6 +172,11 @@ object BackupComparator {
             incoming.workdayOvertimeHourlyRateCents ||
             current.offdayOvertimeHourlyRateCents !=
             incoming.offdayOvertimeHourlyRateCents ||
+            current.splitShiftRatesEnabled != incoming.splitShiftRatesEnabled ||
+            current.dayShiftHourlyRateCents !=
+            incoming.dayShiftHourlyRateCents ||
+            current.nightShiftHourlyRateCents !=
+            incoming.nightShiftHourlyRateCents ||
             current.overtimeMode != incoming.overtimeMode ||
             current.overtimeCycleThresholdMinutes !=
             incoming.overtimeCycleThresholdMinutes ||
