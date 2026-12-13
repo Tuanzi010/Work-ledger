@@ -40,6 +40,8 @@ data class WidgetSnapshot(
             profileName: String,
             onboardingComplete: Boolean = true,
             monthRecords: List<WorkDay> = emptyList(),
+            /** 工资周期内的全部记录；阈值档算额度对照必须靠它。 */
+            cycleRecords: List<WorkDay> = emptyList(),
         ): WidgetSnapshot {
             if (!onboardingComplete) {
                 return WidgetSnapshot(
@@ -116,12 +118,40 @@ data class WidgetSnapshot(
             } else {
                 "已记录，轻触查看或修改"
             }
+            // 阈值档下「本周工时」是总工时，但用户真正关心的是还剩多少额度，
+            // 桌面与 App 内数字必须对得上，所以这里补一行额度对照。
+            val thresholdNote = if (
+                settings.overtimeMode == OvertimeMode.CYCLE_THRESHOLD
+            ) {
+                val cycle = settings.payCycleContaining(today)
+                val allocation = WorkLedgerMath.cycleOvertimeAllocation(
+                    days = cycleRecords.ifEmpty { records },
+                    settings = settings,
+                    cycle = cycle,
+                    asOf = today,
+                )
+                allocation?.takeIf { it.thresholdMinutes > 0 }?.let { resolved ->
+                    "额度 ${WorkLedgerMath.formatHoursWithUnit(
+                        resolved.poolConsumedMinutes,
+                    )} / ${WorkLedgerMath.formatHoursWithUnit(resolved.thresholdMinutes)}"
+                }
+            } else {
+                null
+            }
             return WidgetSnapshot(
                 profileName = profileName,
                 todayStatus = todayText,
-                weekSummary = "本周 ${
-                    WorkLedgerMath.formatHoursWithUnit(weekMinutes)
-                } · 出勤 $workingDays 天",
+                weekSummary = buildString {
+                    append("本周 ")
+                    append(WorkLedgerMath.formatHoursWithUnit(weekMinutes))
+                    append(" · 出勤 ")
+                    append(workingDays)
+                    append(" 天")
+                    if (thresholdNote != null) {
+                        append(" · ")
+                        append(thresholdNote)
+                    }
+                },
                 hint = hint,
                 targetLabel = targetLabel,
                 targetProgress = targetProgress,

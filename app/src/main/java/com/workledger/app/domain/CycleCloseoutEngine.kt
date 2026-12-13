@@ -315,8 +315,25 @@ object CycleCloseoutEngine {
         } else {
             emptyList()
         }
+        // Same rule for overtime mode (v1.2.7): only a non-default mode
+        // participates, so installs still on 「跟随工时」 keep their old
+        // fingerprint and upgrading never marks historical closeouts stale.
+        val overtimeSignature = if (
+            settings.overtimeMode != OvertimeMode.FOLLOW_STANDARD
+        ) {
+            listOf(
+                "overtimeMode=${settings.overtimeMode.name}",
+                "overtimeThreshold=${settings.overtimeCycleThresholdMinutes}",
+                "overtimeRestDays=${settings.overtimeRestDaysCountTowardThreshold}",
+            )
+        } else {
+            emptyList()
+        }
         return sha256(
-            (base + holidaySignature + weeklySignature + dailySignature)
+            (
+                base + holidaySignature + weeklySignature + dailySignature +
+                    overtimeSignature
+                )
                 .joinToString("|"),
         )
     }

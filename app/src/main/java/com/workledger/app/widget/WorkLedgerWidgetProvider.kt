@@ -153,7 +153,10 @@ class WorkLedgerWidgetProvider : AppWidgetProvider() {
             }
             val monthStart = today.withDayOfMonth(1)
             val goalStart = settings.goalRangeContaining(today).startDate
-            val rangeStart = listOf(weekStart, monthStart, goalStart).min()
+            // 阈值档的额度按整个工资周期算，周期起点必须在取数范围内，
+            // 否则桌面上的「已用额度」会与 App 内对不上。
+            val cycleStart = settings.payCycleContaining(today).start
+            val rangeStart = listOf(weekStart, monthStart, goalStart, cycleStart).min()
             val records = database.workDayDao()
                 .getBetweenForProfile(
                     profileId = profileId,
@@ -168,6 +171,7 @@ class WorkLedgerWidgetProvider : AppWidgetProvider() {
                 profileName = profile.name,
                 onboardingComplete = settings.onboardingComplete,
                 monthRecords = records,
+                cycleRecords = records,
             )
         }
     }

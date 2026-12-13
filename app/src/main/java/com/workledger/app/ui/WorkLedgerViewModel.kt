@@ -712,12 +712,19 @@ class WorkLedgerViewModel(
     val widgetRecords: StateFlow<List<WorkDay>> = combine(
         activeProfileId,
         _today,
-    ) { profileId, today ->
-        profileId to today
+        settings,
+    ) { profileId, today, configured ->
+        Triple(profileId, today, configured)
     }
-        .flatMapLatest { (profileId, today) ->
+        .flatMapLatest { (profileId, today, configured) ->
+            // 阈值档的额度按工资周期算，窗口必须覆盖到周期起点。
+            // 默认档保持「今天往前 7 天」，行为与 v1.2.6 完全一致。
+            val cycleStart = configured
+                ?.takeIf { it.overtimeMode == OvertimeMode.CYCLE_THRESHOLD }
+                ?.payCycleContaining(today)
+                ?.start
             workDayRepository.observeRange(
-                start = today.minusDays(6),
+                start = listOfNotNull(today.minusDays(6), cycleStart).min(),
                 end = today,
                 profileId = profileId,
             )
@@ -886,16 +893,25 @@ class WorkLedgerViewModel(
         archiveRecords,
         _recordFilter,
         configuredState,
-    ) { records, filter, configured ->
+        _today,
+    ) { records, filter, configured, today ->
         val filtered = RecordSearch.filter(records, filter)
         RecordSearchState(
             filter = filter,
             results = filtered,
             summary = configured?.settings?.let { settingsValue ->
+                // 阈值档的池子按整周期建：搜索只命中片段时，
+                // 也要用全量记录算分配，否则被搜到的那天会退回单日逻辑。
+                val allocationIndex = WorkLedgerMath.overtimeAllocationIndex(
+                    days = records,
+                    settings = settingsValue,
+                    asOf = today,
+                )
                 WorkLedgerMath.summarize(
                     days = filtered,
                     standardMinutes = settingsValue.standardMinutes,
                     workdays = settingsValue.workdays,
+                    allocation = WorkLedgerMath.mergedOvertimeAllocation(allocationIndex),
                 )
             } ?: MonthSummary(),
             totalRecords = records.size,

@@ -155,6 +155,53 @@ class WidgetModelsTest {
     }
 
     @Test
+    fun thresholdModeAppendsUsedAllowanceToWeekSummary() {
+        val today = LocalDate.of(2026, 11, 4)
+        val records = listOf(
+            day(LocalDate.of(2026, 11, 2), DayStatus.WORKING, 600),
+            day(LocalDate.of(2026, 11, 3), DayStatus.WORKING, 600),
+            day(today, DayStatus.WORKING, 480),
+        )
+
+        val snapshot = WidgetSnapshot.build(
+            today = today,
+            records = records,
+            monthRecords = records,
+            cycleRecords = records,
+            settings = UserSettings(
+                overtimeMode = OvertimeMode.CYCLE_THRESHOLD,
+                overtimeCycleThresholdMinutes = 1_500,
+            ),
+            profileName = "我的工作",
+        )
+
+        // 池子 1500：前两天吃 1200，第三天只剩 300。已用额度（25h）与本周总工时
+        // （28h）不同，说明桌面显示的是分配后的额度而不是总工时。
+        assertEquals("本周 28h · 出勤 3 天 · 额度 25h / 25h", snapshot.weekSummary)
+    }
+
+    @Test
+    fun followStandardModeKeepsWeekSummaryUnchanged() {
+        val today = LocalDate.of(2026, 11, 4)
+        val records = listOf(
+            day(LocalDate.of(2026, 11, 2), DayStatus.WORKING, 600),
+            day(LocalDate.of(2026, 11, 3), DayStatus.WORKING, 600),
+            day(today, DayStatus.WORKING, 480),
+        )
+
+        val snapshot = WidgetSnapshot.build(
+            today = today,
+            records = records,
+            monthRecords = records,
+            cycleRecords = records,
+            settings = UserSettings(overtimeMode = OvertimeMode.FOLLOW_STANDARD),
+            profileName = "我的工作",
+        )
+
+        assertEquals("本周 28h · 出勤 3 天", snapshot.weekSummary)
+    }
+
+    @Test
     fun quickRecordSourcePicksLatestWorkingDayAndIgnoresFuture() {
         val records = listOf(
             day(monday, DayStatus.WORKING, 480),

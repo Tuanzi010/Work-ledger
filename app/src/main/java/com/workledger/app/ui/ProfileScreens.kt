@@ -426,9 +426,9 @@ private fun overtimeSettingsSummary(settings: UserSettings): String =
             )} 算加班"
 
         OvertimeMode.CYCLE_THRESHOLD ->
-            "周期阈值 · 已保存，尚未生效"
+            "周期阈值 · 周期累计超出阈值算加班"
 
-        OvertimeMode.MANUAL -> "纯手动 · 已保存，尚未生效"
+        OvertimeMode.MANUAL -> "纯手动 · 只认手填的加班"
     }
 
 private fun formatProfileHolidayRange(
@@ -1572,6 +1572,26 @@ fun OvertimeSettingsScreen(
     val automaticDayCount = cycleRecords.count {
         it.status == DayStatus.WORKING && it.overtimeMinutes == null
     }
+    // 阈值档下「已用」必须是真的从池子里拿走的额度，不是总工时：
+    // 手填加班、节假日与默认不进池的休息日都不消耗池子。
+    val previewSettings = settings.copy(
+        overtimeMode = overtimeMode,
+        overtimeCycleThresholdMinutes = parsedManualThreshold ?: 0,
+        overtimeRestDaysCountTowardThreshold = restDaysCount,
+    )
+    val previewAllocation = WorkLedgerMath.cycleOvertimeAllocation(
+        days = cycleRecords,
+        settings = previewSettings,
+        cycle = cycle,
+        scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+        asOf = today,
+    )
+    val usedBudgetMinutes = when (overtimeMode) {
+        OvertimeMode.CYCLE_THRESHOLD ->
+            previewAllocation?.poolConsumedMinutes ?: usedMinutes
+
+        else -> usedMinutes
+    }
 
     SettingsSubpage(
         title = "加班",
@@ -1793,7 +1813,12 @@ fun OvertimeSettingsScreen(
         IosSectionHeader(text = "本周期预算", trailing = cycle.label)
         IosGroup {
             OvertimeBudgetBlock(
-                usedMinutes = usedMinutes,
+                usedMinutes = usedBudgetMinutes,
+                usedLabel = if (overtimeMode == OvertimeMode.CYCLE_THRESHOLD) {
+                    "已用额度"
+                } else {
+                    "已用工时"
+                },
                 budgetMinutes = when (overtimeMode) {
                     OvertimeMode.CYCLE_THRESHOLD ->
                         parsedManualThreshold?.takeIf { it > 0 } ?: autoThresholdMinutes
@@ -1900,9 +1925,10 @@ fun OvertimeSettingsScreen(
 }
 
 /**
- * 阈值档与手动档的生效提示。
+ * 阈值档与手动档的生效规则说明（v1.2.7 起这两档已参与金额计算）。
  *
- * v1.2.6 不会让这两档参与金额计算，必须明说，否则用户会以为已经生效。
+ * 阈值档最容易被误解的是「补记某天会让此前所有天的加班归属重排」，
+ * 这是按日期先后分配额度的固有性质，必须在这里写明。
  */
 @Composable
 private fun OvertimeNoticeCard(
@@ -1911,18 +1937,18 @@ private fun OvertimeNoticeCard(
 ) {
     val title = when (mode) {
         OvertimeMode.FOLLOW_STANDARD -> ""
-        OvertimeMode.CYCLE_THRESHOLD -> "阈值口径将在后续版本生效"
-        OvertimeMode.MANUAL -> "手动口径将在后续版本生效"
+        OvertimeMode.CYCLE_THRESHOLD -> "阈值口径已生效"
+        OvertimeMode.MANUAL -> "手动口径已生效"
     }
     val detail = when (mode) {
         OvertimeMode.FOLLOW_STANDARD -> ""
         OvertimeMode.CYCLE_THRESHOLD ->
-            "设置会保存下来；当前版本仍按「跟随工时」汇总金额"
+            "额度按日期先后分配。补记或修改周期内任一天，该周期其他天的加班归属会重新计算"
 
         OvertimeMode.MANUAL ->
-            "设置会保存下来；当前版本仍按「跟随工时」汇总金额" +
+            "未手填的日子按 0 加班汇总" +
                 if (automaticDayCount > 0) {
-                    "。本周期有 $automaticDayCount 天是「自动」加班"
+                    "。本周期有 $automaticDayCount 天仍是「自动」，这些天不计入加班"
                 } else {
                     ""
                 }
@@ -1975,6 +2001,7 @@ private fun OvertimeBudgetBlock(
     budgetMinutes: Int,
     caption: String,
     testTag: String,
+    usedLabel: String = "已用工时",
 ) {
     val over = budgetMinutes > 0 && usedMinutes > budgetMinutes
     val fraction = if (budgetMinutes > 0) {
@@ -1993,7 +2020,7 @@ private fun OvertimeBudgetBlock(
             verticalAlignment = Alignment.Bottom,
         ) {
             Text(
-                text = "已用工时",
+                text = usedLabel,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
                 color = IosSecondaryLabel,

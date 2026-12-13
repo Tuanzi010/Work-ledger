@@ -216,13 +216,187 @@ object WorkLedgerMath {
         return basisPoints.toInt()
     }
 
+    /**
+     * 周期阈值档的池子容量（分钟）。
+     *
+     * [UserSettings.overtimeCycleThresholdMinutes] 为 0 时按
+     * 「计划工作日 × 标准工时」推算，与现有收入计算口径一致。
+     */
+    fun overtimeThresholdMinutes(
+        settings: UserSettings,
+        plannedDayCount: Int,
+    ): Int {
+        if (settings.overtimeMode != OvertimeMode.CYCLE_THRESHOLD) return 0
+        val manual = settings.overtimeCycleThresholdMinutes
+        if (manual > 0) return manual
+        return (plannedDayCount.coerceAtLeast(0) * settings.standardMinutes)
+            .coerceAtLeast(0)
+    }
+
+    /**
+     * 周期级加班分配（v1.2.7）。
+     *
+     * 阈值档按日期升序 FIFO 消耗池子：每天先拿
+     * `min(当日总工时, 池子剩余)` 记为 regular，其余记为加班。
+     *
+     * - 手填加班的记录固定取值，**不进池也不耗池**。
+     * - 法定节假日不参与，返回表里不含这些日期，由调用方按现有节假日短路处理。
+     * - 休息日默认不参与；[restDaysCountTowardThreshold] 为 true 时参与耗池。
+     * - [asOf] 之后（尚未发生）的记录不参与，池子只分配给已发生的工时。
+     *
+     * 手动档不建池：只认手填，未手填的日子加班记 0。
+     *
+     * 默认档（[OvertimeMode.FOLLOW_STANDARD]）返回 `null`，
+     * 调用方据此完全走 v1.2.6 的既有逻辑。
+     */
+    fun allocateCycleOvertime(
+        days: Collection<WorkDay>,
+        settings: UserSettings,
+        thresholdMinutes: Int,
+        holidayDates: Set<LocalDate> = emptySet(),
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+        asOf: LocalDate? = null,
+    ): OvertimeAllocation? {
+        when (settings.overtimeMode) {
+            OvertimeMode.FOLLOW_STANDARD -> return null
+            OvertimeMode.MANUAL -> {
+                val allocation = mutableMapOf<LocalDate, Pair<Int, Int>>()
+                days.forEach { day ->
+                    if (day.status != DayStatus.WORKING) return@forEach
+                    if (day.date in holidayDates) return@forEach
+                    // 手动档没有池子，不受「已发生」影响：未手填一律按 0 加班。
+                    // 若在这里按 asOf 过滤，未来记录会退回自动推算，与「只认手填」相悖。
+                    val total = day.totalMinutes.coerceAtLeast(0)
+                    val overtime = (day.overtimeMinutes ?: 0).coerceIn(0, total)
+                    allocation[day.date] = (total - overtime) to overtime
+                }
+                return OvertimeAllocation(thresholdMinutes = 0, days = allocation)
+            }
+
+            OvertimeMode.CYCLE_THRESHOLD -> Unit
+        }
+        val allocation = mutableMapOf<LocalDate, Pair<Int, Int>>()
+        var pool = thresholdMinutes.coerceAtLeast(0)
+        var consumed = 0
+        days.sortedBy(WorkDay::date).forEach { day ->
+            if (day.status != DayStatus.WORKING) return@forEach
+            if (asOf != null && day.date.isAfter(asOf)) return@forEach
+            if (day.date in holidayDates) return@forEach
+            val total = day.totalMinutes.coerceAtLeast(0)
+            val manualOvertime = day.overtimeMinutes
+            if (manualOvertime != null) {
+                val overtime = manualOvertime.coerceIn(0, total)
+                allocation[day.date] = (total - overtime) to overtime
+                return@forEach
+            }
+            val scheduled = scheduledWorkdayOverrides[day.date]
+                ?: (day.date.dayOfWeek in settings.workdays)
+            if (!scheduled && !settings.overtimeRestDaysCountTowardThreshold) {
+                return@forEach
+            }
+            val regular = minOf(total, pool)
+            pool -= regular
+            consumed += regular
+            allocation[day.date] = regular to (total - regular)
+        }
+        return OvertimeAllocation(
+            thresholdMinutes = thresholdMinutes,
+            days = allocation,
+            poolConsumedMinutes = consumed,
+        )
+    }
+
+    /**
+     * 某个工资周期（周薪下即某一周）的加班分配。
+     *
+     * 单日视角、报表与小组件都必须走这里，避免各处自己拼池子导致口径分叉。
+     * 默认档返回 `null`，调用方据此完全走 v1.2.6 的既有逻辑。
+     */
+    fun cycleOvertimeAllocation(
+        days: Collection<WorkDay>,
+        settings: UserSettings,
+        cycle: PayCycle,
+        holidayPayMultipliers: Map<LocalDate, Int> =
+            settings.holidayPayMultipliers(),
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+        asOf: LocalDate? = null,
+    ): OvertimeAllocation? {
+        if (settings.overtimeMode == OvertimeMode.FOLLOW_STANDARD) return null
+        val cycleDays = days.filter { cycle.contains(it.date) }
+        val plannedDays = plannedDaysWithOverrides(
+            start = cycle.start,
+            end = cycle.end,
+            workdays = settings.workdays,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+        )
+        return allocateCycleOvertime(
+            days = cycleDays,
+            settings = settings,
+            thresholdMinutes = overtimeThresholdMinutes(settings, plannedDays),
+            holidayDates = holidayPayMultipliers.keys,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = asOf,
+        )
+    }
+
+    /**
+     * 按工资周期建立分配表索引，键是周期起始日（v1.2.7）。
+     *
+     * 报表、统计与搜索都必须基于**整周期**记录建池；只用查询范围内的片段时，
+     * 跨月周期两侧会各算一份池子。默认档返回空表，调用方据此完全走既有逻辑。
+     */
+    fun overtimeAllocationIndex(
+        days: Collection<WorkDay>,
+        settings: UserSettings,
+        holidayPayMultipliers: Map<LocalDate, Int> =
+            settings.holidayPayMultipliers(),
+        scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
+        asOf: LocalDate? = null,
+    ): Map<LocalDate, OvertimeAllocation> {
+        if (settings.overtimeMode == OvertimeMode.FOLLOW_STANDARD) return emptyMap()
+        return days.groupBy { settings.payCycleContaining(it.date).start }
+            .mapNotNull { (cycleStart, cycleRecords) ->
+                cycleOvertimeAllocation(
+                    days = cycleRecords,
+                    settings = settings,
+                    cycle = settings.payCycleContaining(cycleStart),
+                    holidayPayMultipliers = holidayPayMultipliers,
+                    scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+                    asOf = asOf,
+                )?.let { cycleStart to it }
+            }
+            .toMap()
+    }
+
+    /**
+     * 把多个周期的分配表并成一张按日期查的表，用于跨周期汇总。
+     *
+     * 合并表的 [OvertimeAllocation.thresholdMinutes] 为 0：它只用于取每日拆分，
+     * 金额计算必须用各周期自己的阈值。
+     */
+    fun mergedOvertimeAllocation(
+        index: Map<LocalDate, OvertimeAllocation>,
+    ): OvertimeAllocation? {
+        if (index.isEmpty()) return null
+        return OvertimeAllocation(
+            thresholdMinutes = 0,
+            days = index.values
+                .flatMap { allocation -> allocation.days.map { it.key to it.value } }
+                .toMap(),
+        )
+    }
+
     fun effectiveOvertimeMinutes(
         day: WorkDay,
         standardMinutes: Int,
         workdays: Set<DayOfWeek>? = null,
         isScheduledWorkday: Boolean? = null,
+        allocation: Pair<Int, Int>? = null,
     ): Int {
         if (day.status != DayStatus.WORKING) return 0
+        if (allocation != null) {
+            return allocation.second.coerceIn(0, day.totalMinutes.coerceAtLeast(0))
+        }
         val scheduled = isScheduledWorkday
             ?: workdays?.contains(day.date.dayOfWeek)
             ?: true
@@ -239,6 +413,7 @@ object WorkLedgerMath {
         days: Collection<WorkDay>,
         standardMinutes: Int,
         workdays: Set<DayOfWeek>? = null,
+        allocation: OvertimeAllocation? = null,
     ): MonthSummary {
         var total = 0
         var regular = 0
@@ -253,7 +428,12 @@ object WorkLedgerMath {
                 DayStatus.WORKING -> {
                     working += 1
                     total += day.totalMinutes
-                    val dayOvertime = effectiveOvertimeMinutes(day, standardMinutes, workdays)
+                    val dayOvertime = effectiveOvertimeMinutes(
+                        day = day,
+                        standardMinutes = standardMinutes,
+                        workdays = workdays,
+                        allocation = allocation?.forDate(day.date),
+                    )
                     overtime += dayOvertime
                     regular += (day.totalMinutes - dayOvertime).coerceAtLeast(0)
                 }
@@ -354,6 +534,38 @@ object WorkLedgerMath {
             plannedDays = plannedDays,
             standardMinutes = settings.standardMinutes,
         )
+    }
+
+    /**
+     * 阈值档的时薪：分母是**阈值本身**，不是「计划工作日 × 标准工时」。
+     *
+     * 池子与单价必须同口径，否则阈值档下加班单价会随排班漂移，
+     * 与「基本工资 = 月薪 × regular / 阈值」对不上。
+     * 日薪不随周期变化，仍按标准工时折算。
+     */
+    fun thresholdDerivedHourlyRateCents(
+        settings: UserSettings,
+        thresholdMinutes: Int,
+    ): Int {
+        if (thresholdMinutes <= 0) return 0
+        val salaryCents = when (settings.incomeMode) {
+            IncomeMode.HOURLY -> return settings.hourlyRateCents.coerceAtLeast(0)
+            IncomeMode.DAILY -> return dailyDerivedHourlyRateCents(settings)
+            IncomeMode.MONTHLY -> settings.monthlySalaryCents.toLong()
+            IncomeMode.WEEKLY ->
+                settings.weeklyPayConfig().normalizedWeeklySalaryCents.toLong()
+        }
+        if (salaryCents <= 0) return 0
+        return BigDecimal.valueOf(salaryCents)
+            .multiply(BigDecimal(MINUTES_PER_HOUR))
+            .divide(
+                BigDecimal.valueOf(thresholdMinutes.toLong()),
+                0,
+                RoundingMode.HALF_UP,
+            )
+            .toLong()
+            .coerceIn(0L, Int.MAX_VALUE.toLong())
+            .toInt()
     }
 
     /**
@@ -462,6 +674,7 @@ object WorkLedgerMath {
         offdayOvertimeHourlyRateCents: Int = 0,
         holidayPayMultiplierBp: Int? = null,
         isScheduledWorkday: Boolean = day.date.dayOfWeek in workdays,
+        allocation: Pair<Int, Int>? = null,
     ): DayIncome {
         if (day.status == DayStatus.LEAVE) {
             val paidMinutes = paidLeaveMinutes(
@@ -516,6 +729,7 @@ object WorkLedgerMath {
             standardMinutes = standardMinutes,
             workdays = workdays,
             isScheduledWorkday = isScheduledWorkday,
+            allocation = allocation,
         )
         val regular = (day.totalMinutes - overtime).coerceAtLeast(0)
         val isWorkday = isScheduledWorkday
@@ -553,6 +767,8 @@ object WorkLedgerMath {
         holidayPayMultiplierBp: Int? =
             settings.holidayPay.effectiveMultiplier(day.date),
         isScheduledWorkday: Boolean? = null,
+        allocation: Pair<Int, Int>? = null,
+        overtimeThresholdMinutes: Int = 0,
     ): DayIncome {
         val scheduled = isScheduledWorkday
             ?: (day.date.dayOfWeek in settings.workdays)
@@ -570,6 +786,7 @@ object WorkLedgerMath {
                     settings.offdayOvertimeHourlyRateCents,
                 holidayPayMultiplierBp = holidayPayMultiplierBp,
                 isScheduledWorkday = scheduled,
+                allocation = allocation,
             )
         }
         if (day.status == DayStatus.LEAVE) {
@@ -618,7 +835,16 @@ object WorkLedgerMath {
         val cycle = settings.payCycleContaining(day.date)
         val cyclePlannedDays = plannedDayCount
             ?: plannedDays(cycle.start, cycle.end, settings.workdays)
-        val hourlyRate = derivedHourlyRateCents(settings, cyclePlannedDays)
+        // 阈值档下池子与单价必须同口径：时薪分母用阈值本身，
+        // 否则加班单价会随排班漂移，与基本工资对不上。
+        val usesThresholdRate =
+            settings.overtimeMode == OvertimeMode.CYCLE_THRESHOLD &&
+                overtimeThresholdMinutes > 0
+        val hourlyRate = if (usesThresholdRate) {
+            thresholdDerivedHourlyRateCents(settings, overtimeThresholdMinutes)
+        } else {
+            derivedHourlyRateCents(settings, cyclePlannedDays)
+        }
         holidayPayMultiplierBp?.coerceIn(
             HolidayPaySettings.MIN_MULTIPLIER_BP,
             HolidayPaySettings.MAX_MULTIPLIER_BP,
@@ -642,6 +868,7 @@ object WorkLedgerMath {
             standardMinutes = settings.standardMinutes,
             workdays = settings.workdays,
             isScheduledWorkday = scheduled,
+            allocation = allocation,
         )
         val regular = (day.totalMinutes - overtime).coerceAtLeast(0)
         val isWorkday = scheduled
@@ -656,7 +883,12 @@ object WorkLedgerMath {
             settings.offdayOvertimeHourlyRateCents
         }.coerceAtLeast(0)
         val dailyRate = salaryDailyRateCents(settings, cyclePlannedDays)
-        val basePay = if (scheduled && settings.standardMinutes > 0) {
+        val basePay = if (usesThresholdRate) {
+            // 阈值档按分钟结算、不做单日封顶：FIFO 会让靠前的日子拿到超过
+            // 标准工时的 regular，逐日封顶会把这些分钟直接吞掉，
+            // 周期合计就不再等于「月薪 × regular 累计 / 阈值」。
+            payForMinutes(regular, hourlyRate, 100)
+        } else if (scheduled && settings.standardMinutes > 0) {
             BigDecimal.valueOf(dailyRate)
                 .multiply(BigDecimal.valueOf(regular.toLong()))
                 .divide(
@@ -814,6 +1046,13 @@ object WorkLedgerMath {
             settings.holidayPayMultipliers(),
         scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
         asOf: LocalDate? = null,
+        /**
+         * 仅用于建立阈值池的记录来源（v1.2.7）。
+         *
+         * 跨月周期里，调用方常常只传入落在统计范围内的片段；池子必须按整周期建，
+         * 否则两侧各算一份额度。默认档不使用它，传什么都不改变结果。
+         */
+        allocationDays: Collection<WorkDay>? = null,
     ): IncomeSummary {
         if (settings.incomeMode == IncomeMode.WEEKLY) {
             return calculateWeeklyModeIncomeForRange(
@@ -824,19 +1063,30 @@ object WorkLedgerMath {
                 holidayPayMultipliers = holidayPayMultipliers,
                 scheduledWorkdayOverrides = scheduledWorkdayOverrides,
                 asOf = asOf,
+                allocationDays = allocationDays,
             )
         }
         val periodDays = days.filter { cycle.contains(it.date) }
-        val summary = summarize(
-            days = periodDays,
-            standardMinutes = settings.standardMinutes,
-            workdays = settings.workdays,
-        )
         val cyclePlannedDays = plannedDaysWithOverrides(
             start = cycle.start,
             end = cycle.end,
             workdays = settings.workdays,
             scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+        )
+        val overtimeThreshold = overtimeThresholdMinutes(settings, cyclePlannedDays)
+        val allocation = allocateCycleOvertime(
+            days = allocationDays?.filter { cycle.contains(it.date) } ?: periodDays,
+            settings = settings,
+            thresholdMinutes = overtimeThreshold,
+            holidayDates = holidayPayMultipliers.keys,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = asOf,
+        )
+        val summary = summarize(
+            days = periodDays,
+            standardMinutes = settings.standardMinutes,
+            workdays = settings.workdays,
+            allocation = allocation,
         )
         var regularMinutes = 0
         var overtimeMinutes = 0
@@ -860,6 +1110,8 @@ object WorkLedgerMath {
                 plannedDayCount = cyclePlannedDays,
                 holidayPayMultiplierBp = holidayPayMultipliers[day.date],
                 isScheduledWorkday = scheduledWorkday,
+                allocation = allocation?.forDate(day.date),
+                overtimeThresholdMinutes = overtimeThreshold,
             )
             if (day.status == DayStatus.LEAVE) {
                 paidLeaveMinutes += income.paidLeaveMinutes
@@ -1011,6 +1263,7 @@ object WorkLedgerMath {
         holidayPayMultipliers: Map<LocalDate, Int>,
         scheduledWorkdayOverrides: Map<LocalDate, Boolean>,
         asOf: LocalDate? = null,
+        allocationDays: Collection<WorkDay>? = null,
     ): IncomeSummary {
         val periodDays = days.filter { period.contains(it.date) }
         val weeklySchedule = WeeklyPayCycleSchedule(settings.weekStartsOn)
@@ -1045,10 +1298,27 @@ object WorkLedgerMath {
             val weekRecords = days.filter { week.contains(it.date) }
             val segmentRecords = periodDays.filter { week.contains(it.date) }
             if (segmentRecords.isEmpty()) return@weekLoop
+            val plannedDays = plannedDaysWithOverrides(
+                start = week.start,
+                end = week.end,
+                workdays = settings.workdays,
+                scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            )
+            // 池子按**整周**建：切段各自建池会让跨月周把同一份额度算两次。
+            val weekThreshold = overtimeThresholdMinutes(settings, plannedDays)
+            val weekAllocation = allocateCycleOvertime(
+                days = allocationDays?.filter { week.contains(it.date) } ?: weekRecords,
+                settings = settings,
+                thresholdMinutes = weekThreshold,
+                holidayDates = holidayPayMultipliers.keys,
+                scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+                asOf = asOf,
+            )
             val weekSummary = summarize(
                 days = weekRecords,
                 standardMinutes = settings.standardMinutes,
                 workdays = settings.workdays,
+                allocation = weekAllocation,
             )
             val segmentWorkingDays = segmentRecords.count {
                 it.status == DayStatus.WORKING
@@ -1056,12 +1326,6 @@ object WorkLedgerMath {
             val weekHasAttendance = weekSummary.workingDays > 0
             anyAttendance = anyAttendance || segmentWorkingDays > 0
             anyLeave = anyLeave || weekSummary.leaveDays > 0
-            val plannedDays = plannedDaysWithOverrides(
-                start = week.start,
-                end = week.end,
-                workdays = settings.workdays,
-                scheduledWorkdayOverrides = scheduledWorkdayOverrides,
-            )
 
             segmentRecords.forEach dayLoop@ { day ->
                 val scheduledWorkday = scheduledWorkdayOverrides[day.date]
@@ -1072,6 +1336,8 @@ object WorkLedgerMath {
                     plannedDayCount = plannedDays,
                     holidayPayMultiplierBp = holidayPayMultipliers[day.date],
                     isScheduledWorkday = scheduledWorkday,
+                    allocation = weekAllocation?.forDate(day.date),
+                    overtimeThresholdMinutes = weekThreshold,
                 )
                 if (day.status == DayStatus.LEAVE) {
                     paidLeaveMinutes += dayIncome.paidLeaveMinutes
@@ -1485,6 +1751,15 @@ object WorkLedgerMath {
         )
         val effectiveCycle = cycle
             ?: PayCycle.explicitRange(startMonth = month, start = start, end = end)
+        // 阈值档的池子必须按整周期建：这里只拿到范围内记录时，
+        // 跨月周期另一侧的工时不在池子里，分配会失真。
+        val allocationIndex = overtimeAllocationIndex(
+            days = days,
+            settings = settings,
+            holidayPayMultipliers = holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = asOf,
+        )
 
         return MonthInsight(
             month = month,
@@ -1492,6 +1767,7 @@ object WorkLedgerMath {
                 days = periodDays,
                 standardMinutes = settings.standardMinutes,
                 workdays = settings.workdays,
+                allocation = mergedOvertimeAllocation(allocationIndex),
             ),
             income = calculateIncomeForSettings(
                 days = periodDays,
@@ -1501,6 +1777,7 @@ object WorkLedgerMath {
                 holidayPayMultipliers = holidayPayMultipliers,
                 scheduledWorkdayOverrides = scheduledWorkdayOverrides,
                 asOf = asOf,
+                allocationDays = days,
             ),
             longestDay = longestDay,
             scheduledMinutes = scheduledMinutes,

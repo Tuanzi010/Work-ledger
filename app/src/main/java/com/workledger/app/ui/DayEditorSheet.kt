@@ -80,6 +80,7 @@ import com.workledger.app.domain.DayStatus
 import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.LeavePortion
 import com.workledger.app.domain.LeaveType
+import com.workledger.app.domain.OvertimeMode
 import com.workledger.app.domain.RotationSlot
 import com.workledger.app.domain.RecordTemplate
 import com.workledger.app.domain.RecordTemplateManagement
@@ -130,6 +131,12 @@ fun DayEditorSheet(
     quickPrefillSource: WorkDay? = null,
     suggestion: TodaySuggestion? = null,
     isSaving: Boolean = false,
+    /** 被编辑那天所属工资周期的全部记录；阈值档必须靠它算剩余池子。 */
+    cycleRecords: List<WorkDay> = emptyList(),
+    /** 真实今天。「已发生」过滤的基准永远是它，不是被编辑那天。 */
+    today: LocalDate = LocalDate.now(),
+    /** 与收入计算同源的节假日倍率表；它的键决定哪些日期不进池。 */
+    holidayPayMultipliers: Map<LocalDate, Int> = settings.holidayPayMultipliers(),
     onDismiss: () -> Unit,
     onSave: (DayDraft) -> Unit,
     onSaveRecordTemplate: (RecordTemplate) -> Unit = {},
@@ -364,10 +371,60 @@ fun DayEditorSheet(
         workdays = settings.workdays,
         scheduledWorkdayOverrides = scheduledWorkdayOverrides,
     )
-    val effectiveHourlyRate = WorkLedgerMath.derivedHourlyRateCents(
+    // 编辑中的草稿：周期内其余天是确定的，只有当天是草稿。
+    // 先拿「其余天」算出池子剩余，再用剩余额度估当天，
+    // 否则预览金额与保存后的实际金额必然不同。
+    val othersAllocation = WorkLedgerMath.cycleOvertimeAllocation(
+        days = cycleRecords.filterNot { it.date == date },
         settings = settings,
-        plannedDays = cyclePlannedDays,
+        cycle = cycle,
+        holidayPayMultipliers = holidayPayMultipliers,
+        scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+        asOf = today,
     )
+    val overtimeThreshold = othersAllocation?.thresholdMinutes ?: 0
+    val poolRemainingMinutes = othersAllocation?.poolRemainingMinutes ?: 0
+    val isHolidayDraft = holidayPayMultiplierBp != null
+    val draftEntersPool = othersAllocation != null &&
+        !isHolidayDraft &&
+        !date.isAfter(today) &&
+        (scheduledWorkday || settings.overtimeRestDaysCountTowardThreshold)
+    val draftAllocation = when {
+        othersAllocation == null -> null
+        settings.overtimeMode == OvertimeMode.MANUAL -> {
+            // 纯手动：未手填一律按 0 加班，不能退回自动推算。
+            val total = effectiveTotalMinutes.coerceAtLeast(0)
+            val overtime = (overtimeChoice ?: 0).coerceIn(0, total)
+            (total - overtime) to overtime
+        }
+        !draftEntersPool -> null
+        overtimeChoice != null -> null
+        else -> {
+            val total = effectiveTotalMinutes.coerceAtLeast(0)
+            val regular = minOf(total, poolRemainingMinutes)
+            regular to (total - regular)
+        }
+    }
+    val effectiveHourlyRate = if (overtimeThreshold > 0) {
+        WorkLedgerMath.thresholdDerivedHourlyRateCents(settings, overtimeThreshold)
+    } else {
+        WorkLedgerMath.derivedHourlyRateCents(
+            settings = settings,
+            plannedDays = cyclePlannedDays,
+        )
+    }
+    val previewByCycle = othersAllocation != null
+    val previewThresholdCaption = if (previewByCycle) {
+        if (settings.overtimeMode == OvertimeMode.MANUAL) {
+            "纯手动口径：未手填的日子按 0 加班汇总"
+        } else {
+            "按本周期剩余阈值 " +
+                WorkLedgerMath.formatHoursWithUnit(poolRemainingMinutes) +
+                " 估算，保存后可能随周期内其他记录变化"
+        }
+    } else {
+        null
+    }
     val incomePreview = when {
         working && effectiveTotalMinutes > 0 && settings.hasIncomeConfigured ->
             WorkLedgerMath.calculateDayIncomeForSettings(
@@ -383,6 +440,8 @@ fun DayEditorSheet(
                 plannedDayCount = cyclePlannedDays,
                 holidayPayMultiplierBp = holidayPayMultiplierBp,
                 isScheduledWorkday = scheduledWorkday,
+                allocation = draftAllocation,
+                overtimeThresholdMinutes = overtimeThreshold,
             )
 
         status == DayStatus.LEAVE &&
@@ -1040,6 +1099,7 @@ fun DayEditorSheet(
                                     income = incomePreview,
                                     settings = settings,
                                     effectiveHourlyRateCents = effectiveHourlyRate,
+                                    thresholdCaption = previewThresholdCaption,
                                 )
                             }
 
@@ -1103,6 +1163,7 @@ fun DayEditorSheet(
                                 income = incomePreview,
                                 settings = settings,
                                 effectiveHourlyRateCents = effectiveHourlyRate,
+                                thresholdCaption = null,
                             )
                         }
 
@@ -1267,6 +1328,7 @@ private fun EditorIncomeCard(
     income: DayIncome,
     settings: UserSettings,
     effectiveHourlyRateCents: Int,
+    thresholdCaption: String? = null,
 ) {
     val breakdown = buildString {
         if (income.paidLeaveMinutes > 0) {
@@ -1333,6 +1395,14 @@ private fun EditorIncomeCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = IosSecondaryLabel,
             )
+            if (thresholdCaption != null) {
+                Text(
+                    text = thresholdCaption,
+                    modifier = Modifier.testTag("editor_income_threshold_caption"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IosOrange,
+                )
+            }
         }
         Text(
             text = if (settings.incomeMode != IncomeMode.HOURLY) {

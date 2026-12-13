@@ -126,7 +126,11 @@ class OvertimeSettingsScreenTest {
         composeRule.onNodeWithTag("overtime_mode_notice")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("阈值口径将在后续版本生效").assertExists()
+        composeRule.onNodeWithText("阈值口径已生效").assertExists()
+        // 补记会重排整周期，必须写在页面上，否则用户会以为昨天被改坏了。
+        composeRule.onNodeWithText(
+            "额度按日期先后分配。补记或修改周期内任一天，该周期其他天的加班归属会重新计算",
+        ).assertExists()
     }
 
     @Test
@@ -141,7 +145,7 @@ class OvertimeSettingsScreenTest {
         composeRule.onNodeWithTag("overtime_mode_notice")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("手动口径将在后续版本生效").assertExists()
+        composeRule.onNodeWithText("手动口径已生效").assertExists()
         composeRule.onNodeWithTag("overtime_threshold_input").assertDoesNotExist()
     }
 

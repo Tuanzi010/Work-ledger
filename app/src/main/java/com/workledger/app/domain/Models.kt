@@ -312,6 +312,29 @@ data class MonthSummary(
     val halfLeaveDays: Int = 0,
 )
 
+/**
+ * 周期级加班分配结果（v1.2.7）。
+ *
+ * [days] 是每条记录的 `(regularMinutes, overtimeMinutes)`；不在表里的日期
+ * 表示它不参与池子（节假日、默认不进池的休息日、尚未发生的未来记录），
+ * 由调用方按现有单日逻辑处理。
+ *
+ * [thresholdMinutes] 是分配时用的阈值，0 表示不涉及阈值（手动档）。
+ * 金额计算用同一个阈值推算时薪，避免「池子」和「单价」出现两套口径。
+ */
+data class OvertimeAllocation(
+    val thresholdMinutes: Int,
+    val days: Map<LocalDate, Pair<Int, Int>>,
+    /** 真正从池子里拿走的 regular 合计；手填加班的记录不计入。 */
+    val poolConsumedMinutes: Int = 0,
+) {
+    fun forDate(date: LocalDate): Pair<Int, Int>? = days[date]
+
+    /** 池子剩余额度，编辑页用它估算草稿当天能拿多少 regular。 */
+    val poolRemainingMinutes: Int
+        get() = (thresholdMinutes - poolConsumedMinutes).coerceAtLeast(0)
+}
+
 data class MonthInsight(
     val month: YearMonth,
     val summary: MonthSummary,

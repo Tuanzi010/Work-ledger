@@ -145,10 +145,22 @@ object ReportMath {
         val recordsInRange = records
             .filter { !it.date.isBefore(safeStart) && !it.date.isAfter(safeEnd) }
             .sortedBy(WorkDay::date)
+        // 阈值档下「某天的加班」取决于整周期分配，分配必须基于整周期记录，
+        // 不能只用落在查询范围内的片段，否则跨月周期两侧会各算一份池子。
+        val allocationsByCycle = WorkLedgerMath.overtimeAllocationIndex(
+            days = records,
+            settings = settings,
+            holidayPayMultipliers = holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = generatedOn,
+        )
+        fun allocationFor(date: LocalDate): OvertimeAllocation? =
+            allocationsByCycle[settings.payCycleContaining(date).start]
         val summary = WorkLedgerMath.summarize(
             days = recordsInRange,
             standardMinutes = settings.standardMinutes,
             workdays = settings.workdays,
+            allocation = WorkLedgerMath.mergedOvertimeAllocation(allocationsByCycle),
         )
 
         var dayIncome = 0L
@@ -162,12 +174,15 @@ object ReportMath {
                 workdays = settings.workdays,
                 scheduledWorkdayOverrides = scheduledWorkdayOverrides,
             )
+            val allocation = allocationFor(day.date)
             val income = WorkLedgerMath.calculateDayIncomeForSettings(
                 day = day,
                 settings = settings,
                 plannedDayCount = plannedDayCount,
                 holidayPayMultiplierBp = holidayPayMultipliers[day.date],
                 isScheduledWorkday = scheduledWorkday,
+                allocation = allocation?.forDate(day.date),
+                overtimeThresholdMinutes = allocation?.thresholdMinutes ?: 0,
             )
             dayIncome += income.totalPayCents
             ReportDayRow(
@@ -180,6 +195,7 @@ object ReportMath {
                     standardMinutes = settings.standardMinutes,
                     workdays = settings.workdays,
                     isScheduledWorkday = scheduledWorkday,
+                    allocation = allocation?.forDate(day.date),
                 ),
                 incomeCents = income.totalPayCents,
                 leaveType = day.leaveType,
@@ -294,6 +310,15 @@ object ReportMath {
         }
 
         val rows = mutableListOf<ReportMonthRow>()
+        // 阈值档下月汇总必须用整周期分配表，不能只用落在该月的片段。
+        val allocationsByCycle = WorkLedgerMath.overtimeAllocationIndex(
+            days = records,
+            settings = settings,
+            holidayPayMultipliers = holidayPayMultipliers,
+            scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+            asOf = asOf,
+        )
+        val monthAllocation = WorkLedgerMath.mergedOvertimeAllocation(allocationsByCycle)
         var month = YearMonth.from(start)
         val lastMonth = YearMonth.from(end)
         while (!month.isAfter(lastMonth)) {
@@ -306,6 +331,7 @@ object ReportMath {
                 days = monthDays,
                 standardMinutes = settings.standardMinutes,
                 workdays = settings.workdays,
+                allocation = monthAllocation,
             )
             val dayIncome = monthDays.sumOf { day ->
                 val cycle = settings.payCycleContaining(day.date)
@@ -317,12 +343,15 @@ object ReportMath {
                 )
                 val scheduledWorkday = scheduledWorkdayOverrides[day.date]
                     ?: (day.date.dayOfWeek in settings.workdays)
+                val allocation = allocationsByCycle[cycle.start]
                 WorkLedgerMath.calculateDayIncomeForSettings(
                     day = day,
                     settings = settings,
                     plannedDayCount = plannedDayCount,
                     holidayPayMultiplierBp = holidayPayMultipliers[day.date],
                     isScheduledWorkday = scheduledWorkday,
+                    allocation = allocation?.forDate(day.date),
+                    overtimeThresholdMinutes = allocation?.thresholdMinutes ?: 0,
                 ).totalPayCents
             }
             val cycleExtras = coveredCycles.sumOf { (cycle, income) ->

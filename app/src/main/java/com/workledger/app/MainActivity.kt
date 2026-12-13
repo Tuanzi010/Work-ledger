@@ -278,6 +278,9 @@ private fun WorkLedgerRoot(
     }
     val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // 阈值档的单日视角要的是「被点开那天所属周期」的记录，
+    // state.cycleRecords 只装当前选中月所在周期，所以用全量档案在页面内过滤。
+    val archiveRecords by viewModel.archiveRecords.collectAsStateWithLifecycle()
     val daySuggestion by viewModel.daySuggestion.collectAsStateWithLifecycle()
     val closeoutScreenState by viewModel.closeoutScreenState
         .collectAsStateWithLifecycle()
@@ -2596,6 +2599,8 @@ private fun WorkLedgerRoot(
         val plannedSlot = sheetState.plannedSlot(date)
         val plannedTemplate = (plannedSlot as? com.workledger.app.domain.RotationSlot.Shift)
             ?.let { slot -> sheetState.templateById(slot.templateId) }
+        val dayCycle = sheetState.settings.payCycleContaining(date)
+        val dayCycleRecords = archiveRecords.filter { dayCycle.contains(it.date) }
         when (target) {
             is DaySheetTarget.Future -> FutureDaySheet(
                 date = date,
@@ -2614,6 +2619,9 @@ private fun WorkLedgerRoot(
                 scheduledWorkdayOverrides = workdayOverrides,
                 isToday = date == sheetState.today,
                 allowEdit = !future,
+                cycleRecords = dayCycleRecords,
+                today = sheetState.today,
+                holidayPayMultipliers = sheetState.holidayPayMultipliers,
                 onDismiss = ::dismissDaySheet,
                 onEdit = { openDaySheet(target.beginEditing()) },
             )
@@ -2632,6 +2640,9 @@ private fun WorkLedgerRoot(
                 quickPrefillSource = null,
                 isSaving = DaySaveKey(sheetState.activeProfileId, date) in
                     pendingDaySaves,
+                cycleRecords = dayCycleRecords,
+                today = sheetState.today,
+                holidayPayMultipliers = sheetState.holidayPayMultipliers,
                 onDismiss = ::dismissDaySheet,
                 onSave = { draft -> viewModel.saveDay(draft) },
                 onSaveRecordTemplate = viewModel::saveRecordTemplate,
@@ -2663,6 +2674,9 @@ private fun WorkLedgerRoot(
                 },
                 isSaving = DaySaveKey(sheetState.activeProfileId, date) in
                     pendingDaySaves,
+                cycleRecords = dayCycleRecords,
+                today = sheetState.today,
+                holidayPayMultipliers = sheetState.holidayPayMultipliers,
                 onDismiss = ::dismissDaySheet,
                 onSave = { draft -> viewModel.saveDay(draft) },
                 onSaveRecordTemplate = viewModel::saveRecordTemplate,

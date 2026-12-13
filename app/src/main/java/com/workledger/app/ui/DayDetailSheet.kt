@@ -64,6 +64,12 @@ fun DayDetailSheet(
     scheduledWorkdayOverrides: Map<LocalDate, Boolean> = emptyMap(),
     isToday: Boolean,
     allowEdit: Boolean = true,
+    /** 被点开那天所属工资周期的全部记录；阈值档必须靠它算周期分配。 */
+    cycleRecords: List<WorkDay> = emptyList(),
+    /** 真实今天。「已发生」过滤的基准永远是它，不是被点开那天。 */
+    today: LocalDate = LocalDate.now(),
+    /** 与收入计算同源的节假日倍率表；它的键决定哪些日期不进池。 */
+    holidayPayMultipliers: Map<LocalDate, Int> = settings.holidayPayMultipliers(),
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
 ) {
@@ -77,11 +83,23 @@ fun DayDetailSheet(
         workdays = settings.workdays,
         scheduledWorkdayOverrides = scheduledWorkdayOverrides,
     )
+    // 阈值档下「某天的加班」取决于整周期的分配，不是单日独立计算。
+    val allocation = WorkLedgerMath.cycleOvertimeAllocation(
+        days = cycleRecords,
+        settings = settings,
+        cycle = cycle,
+        holidayPayMultipliers = holidayPayMultipliers,
+        scheduledWorkdayOverrides = scheduledWorkdayOverrides,
+        asOf = today,
+    )
+    val dayAllocation = allocation?.forDate(record.date)
+    val overtimeThreshold = allocation?.thresholdMinutes ?: 0
     val overtime = WorkLedgerMath.effectiveOvertimeMinutes(
         day = record,
         standardMinutes = settings.standardMinutes,
         workdays = settings.workdays,
         isScheduledWorkday = scheduledWorkday,
+        allocation = dayAllocation,
     )
     val regular = (record.totalMinutes - overtime).coerceAtLeast(0)
     val income = WorkLedgerMath.calculateDayIncomeForSettings(
@@ -90,11 +108,17 @@ fun DayDetailSheet(
         plannedDayCount = plannedDays,
         holidayPayMultiplierBp = holidayPayMultiplierBp,
         isScheduledWorkday = scheduledWorkday,
+        allocation = dayAllocation,
+        overtimeThresholdMinutes = overtimeThreshold,
     )
-    val effectiveHourlyRate = WorkLedgerMath.derivedHourlyRateCents(
-        settings = settings,
-        plannedDays = plannedDays,
-    )
+    val effectiveHourlyRate = if (overtimeThreshold > 0) {
+        WorkLedgerMath.thresholdDerivedHourlyRateCents(settings, overtimeThreshold)
+    } else {
+        WorkLedgerMath.derivedHourlyRateCents(
+            settings = settings,
+            plannedDays = plannedDays,
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -205,6 +229,7 @@ fun DayDetailSheet(
                         income = income,
                         settings = settings,
                         effectiveHourlyRateCents = effectiveHourlyRate,
+                        allocatedByCycle = allocation != null,
                     )
                 }
             }
@@ -240,6 +265,7 @@ fun DayDetailSheet(
                         income = income,
                         settings = settings,
                         effectiveHourlyRateCents = effectiveHourlyRate,
+                        allocatedByCycle = false,
                     )
                 }
             }
@@ -299,6 +325,7 @@ private fun DayIncomeCard(
     income: DayIncome,
     settings: UserSettings,
     effectiveHourlyRateCents: Int,
+    allocatedByCycle: Boolean = false,
 ) {
     val breakdown = buildString {
         if (income.paidLeaveMinutes > 0) {
@@ -391,6 +418,14 @@ private fun DayIncomeCard(
             style = MaterialTheme.typography.labelSmall,
             color = IosTertiaryLabel,
         )
+        if (allocatedByCycle) {
+            Text(
+                text = "加班按本周期阈值分配得出，补记或修改周期内任一天会重新计算",
+                modifier = Modifier.testTag("day_income_cycle_note"),
+                style = MaterialTheme.typography.labelSmall,
+                color = IosOrange,
+            )
+        }
     }
 }
 
