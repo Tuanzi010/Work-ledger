@@ -47,6 +47,7 @@ import com.workledger.app.ui.theme.ElevatedBackground
 import com.workledger.app.ui.theme.IosBlue
 import com.workledger.app.ui.theme.IosBlueSoft
 import com.workledger.app.ui.theme.IosFill
+import com.workledger.app.ui.theme.IosFillSecondary
 import com.workledger.app.ui.theme.IosGreen
 import com.workledger.app.ui.theme.IosGreenSoft
 import com.workledger.app.ui.theme.IosLabel
@@ -55,6 +56,7 @@ import com.workledger.app.ui.theme.IosOrangeSoft
 import com.workledger.app.ui.theme.IosRed
 import com.workledger.app.ui.theme.IosRedSoft
 import com.workledger.app.ui.theme.IosSecondaryLabel
+import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
 
 @Composable
@@ -62,27 +64,13 @@ fun EntryModeControl(
     selected: TimeEntryMode,
     onSelect: (TimeEntryMode) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        IosSegmentedControl(
-            options = TimeEntryMode.entries.toList(),
-            selected = selected,
-            label = TimeEntryMode::label,
-            onSelect = onSelect,
-            optionTag = { mode -> "entry_mode_${mode.name.lowercase()}" },
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = if (selected == TimeEntryMode.CLOCK) {
-                "填写上下班时间，自动扣除休息并算出工时"
-            } else {
-                "直接填写今天做了多久，最快三步完成"
-            },
-            modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.labelSmall,
-            color = IosTertiaryLabel,
-            textAlign = TextAlign.Center,
-        )
-    }
+    IosSegmentedControl(
+        options = TimeEntryMode.entries.toList(),
+        selected = selected,
+        label = TimeEntryMode::label,
+        onSelect = onSelect,
+        optionTag = { mode -> "entry_mode_${mode.name.lowercase()}" },
+    )
 }
 
 @Composable
@@ -93,6 +81,7 @@ fun ClockEntryPanel(
     roundingMinutes: Int,
     calculation: TimedWorkCalculation?,
     isToday: Boolean,
+    showResultCard: Boolean = true,
     onStartChange: (Int) -> Unit,
     onEndChange: (Int) -> Unit,
     onBreakChange: (Int) -> Unit,
@@ -101,78 +90,106 @@ fun ClockEntryPanel(
     var editingField by remember { mutableStateOf<ClockField?>(null) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+        if (showResultCard) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isToday) "今天几点到几点" else "这一天的上下班时间",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = IosSecondaryLabel,
+                    )
+                }
+                if (calculation?.crossesMidnight == true) {
+                    Text(
+                        text = "跨日",
+                        modifier = Modifier
+                            .background(IosOrangeSoft, CircleShape)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = IosOrange,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        // 合并起止时间与休息时长为一张柔和圆角大卡（对齐 board.html 记一笔面板 .tb）
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(IosFillSecondary),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LedgerTimeField(
+                    modifier = Modifier.weight(1f),
+                    label = "上班",
+                    minuteOfDay = startMinuteOfDay,
+                    testTag = "start_time_field",
+                    embedded = true,
+                    onClick = { editingField = ClockField.START },
+                )
+                Box(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "→",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = IosTertiaryLabel,
+                    )
+                }
+                LedgerTimeField(
+                    modifier = Modifier.weight(1f),
+                    label = if (calculation?.crossesMidnight == true) "下班 · 次日" else "下班",
+                    minuteOfDay = endMinuteOfDay,
+                    testTag = "end_time_field",
+                    accent = calculation?.crossesMidnight == true,
+                    embedded = true,
+                    alignEnd = true,
+                    onClick = { editingField = ClockField.END },
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(IosSeparator.copy(alpha = 0.7f)),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = if (isToday) "今天几点到几点" else "这一天的上下班时间",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "休息时长",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = IosSecondaryLabel,
                 )
-                Text(
-                    text = "点时间可修改，结束早于开始按次日算",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = IosTertiaryLabel,
-                )
-            }
-            if (calculation?.crossesMidnight == true) {
-                Text(
-                    text = "跨日",
-                    modifier = Modifier
-                        .background(IosOrangeSoft, CircleShape)
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = IosOrange,
-                    maxLines = 1,
+                BreakStepper(
+                    breakMinutes = breakMinutes,
+                    onDecrease = { onBreakChange((breakMinutes - 15).coerceAtLeast(0)) },
+                    onIncrease = { onBreakChange((breakMinutes + 15).coerceAtMost(8 * 60)) },
                 )
             }
         }
 
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            LedgerTimeField(
-                modifier = Modifier.weight(1f),
-                label = "上班",
-                minuteOfDay = startMinuteOfDay,
-                testTag = "start_time_field",
-                onClick = { editingField = ClockField.START },
-            )
-            LedgerTimeField(
-                modifier = Modifier.weight(1f),
-                label = if (calculation?.crossesMidnight == true) "下班 · 次日" else "下班",
-                minuteOfDay = endMinuteOfDay,
-                testTag = "end_time_field",
-                accent = calculation?.crossesMidnight == true,
-                onClick = { editingField = ClockField.END },
-            )
+        if (showResultCard) {
+            Spacer(Modifier.height(10.dp))
+            TimedResultCard(calculation = calculation)
         }
 
         Spacer(Modifier.height(10.dp))
-        TimedResultCard(calculation = calculation)
-
-        Spacer(Modifier.height(14.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "休息扣除",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelMedium,
-                color = IosSecondaryLabel,
-            )
-            BreakStepper(
-                breakMinutes = breakMinutes,
-                onDecrease = { onBreakChange((breakMinutes - 15).coerceAtLeast(0)) },
-                onIncrease = { onBreakChange((breakMinutes + 15).coerceAtMost(8 * 60)) },
-            )
-        }
-        Spacer(Modifier.height(7.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -242,17 +259,27 @@ fun LedgerTimeField(
     minuteOfDay: Int,
     testTag: String,
     accent: Boolean = false,
+    embedded: Boolean = false,
+    alignEnd: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val background = if (accent) IosOrangeSoft else IosFill
+    val background = when {
+        embedded -> Color.Transparent
+        accent -> IosOrangeSoft
+        else -> IosFill
+    }
     val foreground = if (accent) IosOrange else IosLabel
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(15.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(background)
             .testTag(testTag)
             .clickable(role = Role.Button, onClickLabel = "修改$label", onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 11.dp),
+            .padding(
+                horizontal = if (embedded) 4.dp else 13.dp,
+                vertical = if (embedded) 4.dp else 11.dp,
+            ),
+        horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
     ) {
         Text(
             text = label,
@@ -260,28 +287,18 @@ fun LedgerTimeField(
             color = IosSecondaryLabel,
             maxLines = 1,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = WorkLedgerMath.formatMinuteOfDay(minuteOfDay),
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 27.sp,
-                    lineHeight = 31.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = foreground,
-                maxLines = 1,
-            )
-            Text(
-                text = "⌄",
-                style = MaterialTheme.typography.labelMedium,
-                color = IosTertiaryLabel,
-            )
-        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = WorkLedgerMath.formatMinuteOfDay(minuteOfDay),
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = if (embedded) 30.sp else 27.sp,
+                lineHeight = if (embedded) 34.sp else 31.sp,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+            ),
+            color = foreground,
+            maxLines = 1,
+        )
     }
 }
 
@@ -366,36 +383,42 @@ private fun BreakStepper(
     onDecrease: () -> Unit,
     onIncrease: () -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ElevatedBackground,
     ) {
-        CompactStepperButton(
-            label = "−",
-            description = "减少休息",
-            enabled = breakMinutes > 0,
-            testTag = "timed_break_decrease",
-            onClick = onDecrease,
-        )
-        Text(
-            text = if (breakMinutes == 0) {
-                "不休"
-            } else {
-                "${breakMinutes}分"
-            },
-            modifier = Modifier.widthIn(min = 42.dp),
-            style = MaterialTheme.typography.titleMedium,
-            color = IosLabel,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-        )
-        CompactStepperButton(
-            label = "+",
-            description = "增加休息",
-            enabled = breakMinutes < 8 * 60,
-            testTag = "timed_break_increase",
-            onClick = onIncrease,
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            CompactStepperButton(
+                label = "−",
+                description = "减少休息",
+                enabled = breakMinutes > 0,
+                testTag = "timed_break_decrease",
+                onClick = onDecrease,
+            )
+            Text(
+                text = if (breakMinutes == 0) {
+                    "不休"
+                } else {
+                    "${breakMinutes}分"
+                },
+                modifier = Modifier.widthIn(min = 42.dp),
+                style = MaterialTheme.typography.titleMedium,
+                color = IosLabel,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+            CompactStepperButton(
+                label = "+",
+                description = "增加休息",
+                enabled = breakMinutes < 8 * 60,
+                testTag = "timed_break_increase",
+                onClick = onIncrease,
+            )
+        }
     }
 }
 
@@ -409,9 +432,8 @@ private fun CompactStepperButton(
 ) {
     Box(
         modifier = Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .background(IosFill)
+            .size(44.dp)
+            .clip(RoundedCornerShape(10.dp))
             .testTag(testTag)
             .clickable(
                 enabled = enabled,
@@ -424,7 +446,7 @@ private fun CompactStepperButton(
         Text(
             text = label,
             style = MaterialTheme.typography.titleMedium,
-            color = if (enabled) IosBlue else IosTertiaryLabel,
+            color = if (enabled) IosLabel else IosTertiaryLabel,
         )
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -60,6 +61,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -76,10 +78,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,9 +100,19 @@ import com.workledger.app.domain.ShiftType
 import com.workledger.app.domain.WorkDay
 import com.workledger.app.domain.WorkLedgerMath
 import com.workledger.app.ui.theme.ElevatedBackground
+import com.workledger.app.ui.theme.HeroGlowBlue
+import com.workledger.app.ui.theme.HeroGlowViolet
+import com.workledger.app.ui.theme.HeroGradientBottomDark
+import com.workledger.app.ui.theme.HeroGradientBottomLight
+import com.workledger.app.ui.theme.HeroGradientTopDark
+import com.workledger.app.ui.theme.HeroGradientTopLight
+import com.workledger.app.ui.theme.HeroOvertimeAmber
+import com.workledger.app.ui.theme.HolidayAccentRoseDark
+import com.workledger.app.ui.theme.HolidayAccentRoseLight
 import com.workledger.app.ui.theme.IosBlue
 import com.workledger.app.ui.theme.IosBlueSoft
 import com.workledger.app.ui.theme.IosFill
+import com.workledger.app.ui.theme.IosFillSecondary
 import com.workledger.app.ui.theme.IosGreen
 import com.workledger.app.ui.theme.IosGreenSoft
 import com.workledger.app.ui.theme.IosIndigo
@@ -109,6 +125,7 @@ import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
 import com.workledger.app.ui.theme.LocalLedgerDarkTheme
 import com.workledger.app.ui.theme.LocalReduceMotion
+import com.workledger.app.ui.theme.PrimaryButtonBlue
 import com.workledger.app.ui.theme.SystemBackground
 import com.workledger.app.ui.theme.WorkLedgerMotion
 import com.workledger.app.ui.theme.WorkLedgerTokens
@@ -128,70 +145,80 @@ fun LedgerScreen(
     onOpenToday: () -> Unit,
     onOpenStatistics: () -> Unit,
     onOpenProfiles: () -> Unit,
+    onOpenPending: () -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
     val pageHorizontal = LocalWorkLedgerWindowSpec.current
         .horizontalPagePaddingDp.dp
     val collapsed = rememberTopBarCollapsed(scrollState)
-    val todayRecord = state.recordsByDate[state.today]
-        ?: state.todayRecord
-    val subtitle = RootTopBarCopy.record(
-        selectedMonth = state.selectedMonth,
-        today = YearMonth.from(state.today),
-        todayRecord = todayRecord,
-    )
+    val profileName = state.activeProfile?.name ?: "我的工作"
 
-    Column(modifier = Modifier.fillMaxSize().testTag("record_screen")) {
-        WorkLedgerTopBar(
-            title = "记时",
-            subtitle = subtitle,
-            collapsed = collapsed,
-            testTag = "record_top_bar",
-            trailing = {
-                RecordDatePill(today = state.today)
-            },
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(scrollState)
-                .padding(horizontal = pageHorizontal),
-        ) {
-            Spacer(Modifier.height(WorkLedgerTokens.TopBarToContent))
-            RecordContextBar(
-                name = state.activeProfile?.name ?: "我的工作",
+    Box(modifier = Modifier.fillMaxSize().testTag("record_screen")) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            HomeRecordTopBar(
+                profileName = profileName,
                 profileCount = state.profiles.size,
                 month = state.selectedMonth,
+                collapsed = collapsed,
                 onOpenProfiles = onOpenProfiles,
-                onPreviousMonth = onPreviousMonth,
-                onNextMonth = onNextMonth,
             )
-            Spacer(Modifier.height(WorkLedgerTokens.CardGap))
-            MonthStats(
-                state = state,
-                onTodayClick = onOpenToday,
-                onOpenStatistics = onOpenStatistics,
-            )
-            Spacer(Modifier.height(WorkLedgerTokens.SectionGap))
-            IosSectionHeader(text = "本月日历")
-            CalendarCard(
-                state = state,
-                onPreviousMonth = onPreviousMonth,
-                onNextMonth = onNextMonth,
-                onDateSelected = onDateSelected,
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "浅色为轮班计划 · 记录只存本机",
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.labelSmall,
-                color = IosTertiaryLabel,
-                textAlign = TextAlign.Center,
-            )
-            // 悬浮底栏会盖住页面底部，给内容留出可滚到胶囊上方的空间。
-            Spacer(Modifier.height(WorkLedgerTokens.BottomContentInset))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = pageHorizontal),
+            ) {
+                Spacer(Modifier.height(4.dp))
+                // 顶部难够区：只读深色收入与工时主卡（唯一强调卡，对齐 board.html）
+                MonthStats(
+                    state = state,
+                    onTodayClick = onOpenToday,
+                    onOpenStatistics = onOpenStatistics,
+                    onOpenPending = onOpenPending,
+                )
+                Spacer(Modifier.height(WorkLedgerTokens.CardGap))
+                // 日历卡片自带右上角 < 月份 > 切换胶囊，去掉多余夹层白卡
+                CalendarCard(
+                    state = state,
+                    onPreviousMonth = onPreviousMonth,
+                    onNextMonth = onNextMonth,
+                    onDateSelected = onDateSelected,
+                )
+                // 为底部悬浮今日操作条 + 小巧居中底栏留足滚动空间。
+                Spacer(Modifier.height(WorkLedgerTokens.HomeBottomContentInset))
+            }
         }
+
+        // 底部渐隐遮罩：不拦截触摸，让滚动内容平滑淡出在悬浮件之后。
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(176.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color.Transparent,
+                            0.55f to SystemBackground.copy(alpha = 0.86f),
+                            1f to SystemBackground,
+                        ),
+                    ),
+                ),
+        )
+
+        // 底部拇指舒适区：悬浮今日操作条，紧贴小巧居中底栏上方。
+        TodayActionDock(
+            state = state,
+            onClick = onOpenToday,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+                )
+                .navigationBarsPadding()
+                .padding(start = pageHorizontal, end = pageHorizontal, bottom = 84.dp),
+        )
     }
 }
 
@@ -210,9 +237,8 @@ internal fun RecordContextBar(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .testTag("record_context_bar"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = ElevatedBackground,
-        border = BorderStroke(0.5.dp, IosSeparator.copy(alpha = 0.38f)),
     ) {
         if (stack) {
             Column(modifier = Modifier.padding(horizontal = 8.dp)) {
@@ -287,18 +313,14 @@ private fun CurrentWorkSelector(
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .background(IosBlueSoft, RoundedCornerShape(9.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "工",
-                style = MaterialTheme.typography.labelMedium,
-                color = IosBlue,
-            )
-        }
+        LedgerIconTile(
+            symbol = "工",
+            background = IosBlueSoft,
+            tint = IosBlue,
+            tileSize = 32.dp,
+            cornerRadius = 10.dp,
+            iconSize = 17.dp,
+        )
         Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -392,11 +414,209 @@ private fun ContextMonthArrow(
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = symbol,
-            style = MaterialTheme.typography.titleLarge,
-            color = IosBlue,
+        LedgerSymbolGlyph(
+            symbol = if (symbol == "‹") "chevL" else "chevR",
+            tint = IosLabel,
+            size = 17.dp,
         )
+    }
+}
+
+@Composable
+fun TodayActionDock(
+    state: LedgerUiState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val darkTheme = LocalLedgerDarkTheme.current
+    val viewingCurrentMonth = state.selectedMonth == YearMonth.from(state.today)
+    val record = state.recordsByDate[state.today]?.takeIf { viewingCurrentMonth }
+    val action = when {
+        !viewingCurrentMonth -> "回到今天"
+        record == null -> "今天记一笔"
+        else -> "查看今天"
+    }
+    val topCaption = when {
+        !viewingCurrentMonth -> "正在查看 ${state.selectedMonth.monthValue} 月"
+        record == null -> "今天 · ${weekdayShort(state.today)} · 还没记"
+        record.status == DayStatus.WORKING ->
+            "今天 · ${weekdayShort(state.today)} · ${record.shift.label}"
+        record.status == DayStatus.REST -> "今天 · ${weekdayShort(state.today)} · 休息"
+        else -> "今天 · ${weekdayShort(state.today)} · 请假"
+    }
+    val overtimeMinutes = (record?.overtimeMinutes ?: 0).coerceAtLeast(0)
+    val detail = when {
+        !viewingCurrentMonth -> "点此回到 ${state.today.monthValue}月${state.today.dayOfMonth}日"
+        record?.status == DayStatus.WORKING -> {
+            val total = WorkLedgerMath.formatHoursWithUnit(record.totalMinutes)
+            val start = record.startMinuteOfDay
+            val end = record.endMinuteOfDay
+            if (start != null && end != null) {
+                "${WorkLedgerMath.formatMinuteOfDay(start)}–${
+                    WorkLedgerMath.formatMinuteOfDay(end)
+                } · $total"
+            } else {
+                "已记 $total"
+            }
+        }
+        record?.status == DayStatus.REST -> "今日已记休息"
+        record?.status == DayStatus.LEAVE -> "今日已记请假"
+        else -> {
+            val plannedSlot = state.rotationPlan?.slotFor(state.today)
+            when (plannedSlot) {
+                is RotationSlot.Shift -> {
+                    val tpl = state.shiftTemplates.firstOrNull { it.id == plannedSlot.templateId }
+                    if (tpl != null) {
+                        "计划${tpl.name} ${
+                            WorkLedgerMath.formatMinuteOfDay(tpl.startMinuteOfDay)
+                        }–${WorkLedgerMath.formatMinuteOfDay(tpl.endMinuteOfDay)}"
+                    } else {
+                        "计划上班"
+                    }
+                }
+                RotationSlot.Rest -> "计划休息"
+                RotationSlot.Leave -> "计划请假"
+                null -> {
+                    val defaultTpl = state.shiftTemplates.firstOrNull {
+                        val crosses = it.calculation?.crossesMidnight == true
+                        (state.settings.defaultShift == ShiftType.NIGHT) == crosses
+                    }
+                    if (defaultTpl != null) {
+                        "计划${defaultTpl.name} ${
+                            WorkLedgerMath.formatMinuteOfDay(defaultTpl.startMinuteOfDay)
+                        }–${WorkLedgerMath.formatMinuteOfDay(defaultTpl.endMinuteOfDay)}"
+                    } else {
+                        "计划${state.settings.defaultShift.label} · ${
+                            WorkLedgerMath.formatHoursWithUnit(state.settings.standardMinutes)
+                        }"
+                    }
+                }
+            }
+        }
+    }
+    val showOvertimeTag = viewingCurrentMonth &&
+        record?.status == DayStatus.WORKING &&
+        overtimeMinutes > 0
+    val iconKey = when {
+        !viewingCurrentMonth -> "历"
+        record?.status == DayStatus.REST -> "coffee"
+        record?.status == DayStatus.LEAVE -> "leave"
+        record?.shift == ShiftType.NIGHT -> "moon"
+        else -> "sun"
+    }
+    val isPrimaryAction = !viewingCurrentMonth || record == null
+    val dockSurface = if (darkTheme) Color(0xFF1A1E28) else ElevatedBackground
+    val dockShape = RoundedCornerShape(24.dp)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 66.dp)
+            .shadow(
+                elevation = if (darkTheme) 16.dp else 10.dp,
+                shape = dockShape,
+                ambientColor = Color.Black.copy(alpha = if (darkTheme) 0.45f else 0.08f),
+                spotColor = Color.Black.copy(alpha = if (darkTheme) 0.55f else 0.12f),
+            )
+            .testTag("record_today")
+            .clickable(role = Role.Button, onClickLabel = action, onClick = onClick),
+        shape = dockShape,
+        color = dockSurface,
+        border = if (darkTheme) {
+            BorderStroke(0.5.dp, Color.White.copy(alpha = 0.09f))
+        } else {
+            null
+        },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 13.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LedgerIconTile(
+                symbol = iconKey,
+                background = IosBlueSoft,
+                tint = IosBlue,
+                tileSize = 40.dp,
+                cornerRadius = 13.dp,
+                iconSize = 20.dp,
+            )
+            Spacer(Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = topCaption,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IosSecondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = detail,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = IosLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (showOvertimeTag) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = IosOrangeSoft,
+                        ) {
+                            Text(
+                                text = "加班 ${WorkLedgerMath.formatHoursWithUnit(overtimeMinutes)}",
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = IosOrange,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = CircleShape,
+                color = if (isPrimaryAction) PrimaryButtonBlue else IosBlueSoft,
+                shadowElevation = if (isPrimaryAction) 4.dp else 0.dp,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 42.dp)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    LedgerSymbolGlyph(
+                        symbol = if (isPrimaryAction) "plus" else "pen",
+                        tint = if (isPrimaryAction) Color.White else IosBlue,
+                        size = 15.dp,
+                    )
+                    Text(
+                        text = action,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = if (isPrimaryAction) Color.White else IosBlue,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -405,76 +625,12 @@ fun TodayActionBar(
     state: LedgerUiState,
     onClick: () -> Unit,
 ) {
-    val viewingCurrentMonth = state.selectedMonth == YearMonth.from(state.today)
-    val record = state.recordsByDate[state.today]?.takeIf { viewingCurrentMonth }
-    val action = when {
-        !viewingCurrentMonth -> "回到今天"
-        record == null -> "今天记一笔"
-        else -> "查看今天"
-    }
-    val detail = when {
-        !viewingCurrentMonth -> "正在查看 ${state.selectedMonth.monthValue} 月"
-        record?.status == DayStatus.WORKING ->
-            "已记 ${WorkLedgerMath.formatHoursWithUnit(record.totalMinutes)} · ${record.shift.label}"
-
-        record?.status == DayStatus.REST -> "今天休息"
-        record?.status == DayStatus.LEAVE -> "今天请假"
-        else -> "今天还没记"
-    }
-
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 7.dp),
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("record_today")
-                .clickable(role = Role.Button, onClickLabel = action, onClick = onClick),
-            shape = RoundedCornerShape(18.dp),
-            color = IosBlue,
-            shadowElevation = 5.dp,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 15.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .background(Color.White.copy(alpha = 0.16f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(Modifier.size(19.dp)) {
-                        drawTodayGlyph(Color.White)
-                    }
-                }
-                Spacer(Modifier.width(11.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = action,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = detail,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.76f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    text = "›",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White.copy(alpha = 0.82f),
-                )
-            }
-        }
+        TodayActionDock(state = state, onClick = onClick)
     }
 }
 
@@ -495,10 +651,12 @@ fun LedgerBottomBar(
         glassProgress = glassProgress,
     )
     val glassVisualProgress = glassProgress * glassIntensity
-    val barShape = RoundedCornerShape(26.dp)
-    val barBackgroundColor = ElevatedBackground.copy(
-        alpha = effectiveBackgroundOpacity,
-    )
+    val barShape = RoundedCornerShape(30.dp)
+    val barBackgroundColor = if (darkTheme) {
+        Color(0xFF1A1E28).copy(alpha = (0.86f * effectiveBackgroundOpacity).coerceIn(0.45f, 0.96f))
+    } else {
+        ElevatedBackground.copy(alpha = (0.92f * effectiveBackgroundOpacity).coerceIn(0.55f, 0.98f))
+    }
     val bottomBarBrush = if (standardGlass) {
         liquidGlassBottomBarBrush(
             progress = glassProgress,
@@ -602,11 +760,10 @@ fun LedgerBottomBar(
                 .widthIn(min = 228.dp, max = 264.dp)
                 .testTag("bottom_bar")
                 .shadow(
-                    elevation = (if (standardGlass) 7.dp else 2.dp) *
-                        glassVisualProgress,
+                    elevation = 10.dp + (if (standardGlass) 4.dp else 0.dp) * glassVisualProgress,
                     shape = barShape,
-                    ambientColor = IosBlue.copy(alpha = 0.16f),
-                    spotColor = Color.Black.copy(alpha = 0.10f),
+                    ambientColor = Color.Black.copy(alpha = if (darkTheme) 0.45f else 0.09f),
+                    spotColor = Color.Black.copy(alpha = if (darkTheme) 0.55f else 0.12f),
                 )
                 .clip(barShape)
                 .background(barBackgroundColor)
@@ -652,7 +809,7 @@ fun LedgerBottomBar(
                         }
                         .size(width = cellWidthDp.dp, height = itemHeight)
                         .testTag("bottom_bar_capsule")
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(24.dp))
                         .background(
                             IosBlueSoft.copy(
                                 alpha = 0.18f + 0.77f * effectiveBackgroundOpacity,
@@ -791,30 +948,138 @@ fun LedgerBottomBar(
 }
 
 @Composable
-private fun RecordDatePill(today: LocalDate) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = IosBlueSoft,
+private fun HomeRecordTopBar(
+    profileName: String,
+    profileCount: Int,
+    month: YearMonth,
+    collapsed: Boolean,
+    onOpenProfiles: () -> Unit,
+) {
+    val pageHorizontal = LocalWorkLedgerWindowSpec.current
+        .horizontalPagePaddingDp.dp
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SystemBackground)
+            .statusBarsPadding()
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+            )
+            .padding(horizontal = pageHorizontal)
+            .padding(top = 4.dp, bottom = if (collapsed) 4.dp else 8.dp)
+            .testTag("record_top_bar"),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = "${today.monthValue}月${today.dayOfMonth}日",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = IosBlue,
-                maxLines = 1,
+        if (collapsed) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = buildAnnotatedString {
+                        append("${month.monthValue}月")
+                        withStyle(
+                            SpanStyle(
+                                color = IosTertiaryLabel,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        ) {
+                            append(" ${month.year}")
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() }
+                        .testTag("record_top_bar_title"),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = IosLabel,
+                    maxLines = 1,
+                )
+                HomeWorkspaceSelectorChip(
+                    name = profileName,
+                    profileCount = profileCount,
+                    onOpenProfiles = onOpenProfiles,
+                )
+            }
+        } else {
+            HomeWorkspaceSelectorChip(
+                name = profileName,
+                profileCount = profileCount,
+                onOpenProfiles = onOpenProfiles,
             )
             Text(
-                text = weekdayShort(today),
-                style = MaterialTheme.typography.labelSmall,
-                color = IosSecondaryLabel,
+                text = buildAnnotatedString {
+                    append("${month.monthValue}月")
+                    withStyle(
+                        SpanStyle(
+                            color = IosTertiaryLabel,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 23.sp,
+                        ),
+                    ) {
+                        append(" ${month.year}")
+                    }
+                },
+                modifier = Modifier
+                    .semantics { heading() }
+                    .testTag("record_top_bar_title"),
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    fontSize = 28.sp,
+                    lineHeight = 33.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = IosLabel,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+private fun HomeWorkspaceSelectorChip(
+    name: String,
+    profileCount: Int,
+    onOpenProfiles: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .testTag("record_current_work")
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "切换工作档案",
+                onClick = onOpenProfiles,
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$name，$profileCount 份工作，打开工作档案"
+            }
+            .padding(vertical = 4.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = name,
+            modifier = Modifier.testTag("record_current_work_name"),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Medium,
+            ),
+            color = IosSecondaryLabel,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        LedgerSymbolGlyph(
+            symbol = "chevD",
+            tint = IosSecondaryLabel,
+            size = 13.dp,
+        )
     }
 }
 
@@ -877,99 +1142,283 @@ fun MonthStats(
     state: LedgerUiState,
     onTodayClick: () -> Unit = {},
     onOpenStatistics: () -> Unit,
+    onOpenPending: () -> Unit = {},
 ) {
+    val darkTheme = LocalLedgerDarkTheme.current
     val averageMinutes = WorkLedgerMath.averageMinutesPerWorkingDay(state.summary)
     val overtimePercent = WorkLedgerMath.overtimePercentage(state.summary)
     val showIncome = state.settings.hasIncomeConfigured
-    val viewingCurrentMonth = state.selectedMonth == YearMonth.from(state.today)
-    val todayRecord = state.recordsByDate[state.today]?.takeIf { viewingCurrentMonth }
-    val todayAction = when {
-        !viewingCurrentMonth -> "回到今天"
-        todayRecord == null -> "今天记一笔"
-        else -> "查看今天"
+    val pendingCount = state.pendingItems.size
+    val targetMinutes = state.selectedInsight.targetMinutes
+        .takeIf { it > 0 }
+        ?: state.selectedInsight.plannedMinutes
+    val goalPercent = if (targetMinutes > 0) {
+        ((state.summary.totalMinutes * 100f) / targetMinutes).toInt()
+    } else {
+        null
     }
-    val todayDetail = when {
-        !viewingCurrentMonth -> "正在查看 ${state.selectedMonth.monthValue} 月"
-        todayRecord?.status == DayStatus.WORKING ->
-            "已记 ${WorkLedgerMath.formatHoursWithUnit(todayRecord.totalMinutes)} · " +
-                todayRecord.shift.label
+    val heroShape = RoundedCornerShape(WorkLedgerTokens.PrimaryCardRadius)
+    val heroTop = if (darkTheme) HeroGradientTopDark else HeroGradientTopLight
+    val heroBottom = if (darkTheme) HeroGradientBottomDark else HeroGradientBottomLight
 
-        todayRecord?.status == DayStatus.REST -> "今天休息"
-        todayRecord?.status == DayStatus.LEAVE -> "今天请假"
-        else -> "今天还没记"
-    }
-
-    Surface(
+    // 整页唯一的强调卡：深色蓝紫微光渐变主卡（对齐 board.html 预计应发主视觉 + 工时目标 + 3 列指标）。
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("summary_card"),
-        shape = RoundedCornerShape(20.dp),
-        color = ElevatedBackground,
+            .testTag("summary_card")
+            .clip(heroShape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(heroTop, heroBottom),
+                    start = Offset.Zero,
+                    end = Offset(600f, 900f),
+                ),
+            )
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            HeroGlowBlue.copy(alpha = if (darkTheme) 0.46f else 0.55f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.96f, size.height * 0.04f),
+                        radius = size.width * 0.85f,
+                    ),
+                    radius = size.width * 0.85f,
+                    center = Offset(size.width * 0.96f, size.height * 0.04f),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            HeroGlowViolet.copy(alpha = 0.28f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.02f, size.height * 1.02f),
+                        radius = size.width * 0.65f,
+                    ),
+                    radius = size.width * 0.65f,
+                    center = Offset(size.width * 0.02f, size.height * 1.02f),
+                )
+            }
+            .border(
+                width = 0.6.dp,
+                color = Color.White.copy(alpha = 0.09f),
+                shape = heroShape,
+            ),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 18.dp, vertical = 16.dp),
         ) {
-            Text(
-                text = "本月累计",
-                style = MaterialTheme.typography.labelMedium,
-                color = IosSecondaryLabel,
-            )
-            Spacer(Modifier.height(2.dp))
-            Row(
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Text(
-                    text = WorkLedgerMath.formatHours(state.summary.totalMinutes),
-                    modifier = Modifier.testTag("summary_total"),
-                    style = MaterialTheme.typography.displayLarge,
-                    color = IosGreen,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Text(
-                    text = "小时",
-                    modifier = Modifier
-                        .padding(start = 5.dp, bottom = 8.dp)
-                        .testTag("summary_hours_unit"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = IosSecondaryLabel,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-            Spacer(Modifier.height(11.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SummaryMetric(
+                Text(
+                    text = if (showIncome) {
+                        "本月预计应发 · ${state.settings.incomeMode.label}"
+                    } else {
+                        "本月累计工时"
+                    },
                     modifier = Modifier.weight(1f),
-                    label = "出勤",
-                    value = state.summary.workingDays.toString(),
-                    unit = "天",
-                    valueTag = "summary_working_days",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.64f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Box(
+                if (pendingCount > 0) {
+                    Surface(
+                        modifier = Modifier
+                            .testTag("home_pending_pill")
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "查看待处理事项",
+                                onClick = onOpenPending,
+                            ),
+                        shape = CircleShape,
+                        color = HeroOvertimeAmber.copy(alpha = 0.18f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "待处理 $pendingCount",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = Color(0xFFFFCA85),
+                                maxLines = 1,
+                            )
+                            LedgerSymbolGlyph(
+                                symbol = "chevR",
+                                tint = Color(0xFFFFCA85),
+                                size = 12.dp,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            if (showIncome) {
+                val formattedPay = WorkLedgerMath.formatMoney(state.income.expectedPayCents)
+                val styledPay = buildAnnotatedString {
+                    val dotIndex = formattedPay.lastIndexOf('.')
+                    if (formattedPay.startsWith("¥") && dotIndex > 1) {
+                        withStyle(
+                            SpanStyle(
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White.copy(alpha = 0.90f),
+                            ),
+                        ) {
+                            append("¥")
+                        }
+                        append(formattedPay.substring(1, dotIndex))
+                        withStyle(
+                            SpanStyle(
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White.copy(alpha = 0.54f),
+                            ),
+                        ) {
+                            append(formattedPay.substring(dotIndex))
+                        }
+                    } else {
+                        append(formattedPay)
+                    }
+                }
+                Row(
                     modifier = Modifier
-                        .width(0.5.dp)
-                        .height(38.dp)
-                        .background(IosSeparator.copy(alpha = 0.7f)),
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .testTag("summary_income_link")
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "查看收入统计",
+                            onClick = onOpenStatistics,
+                        ),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Text(
+                        text = styledPay,
+                        modifier = Modifier.testTag("summary_income"),
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 38.sp,
+                            lineHeight = 42.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.8).sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(11.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "工时目标",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.62f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = WorkLedgerMath.formatHours(state.summary.totalMinutes),
+                            modifier = Modifier.testTag("summary_total"),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        if (targetMinutes > 0) {
+                            Text(
+                                text = " / ${WorkLedgerMath.formatHours(targetMinutes)} ",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = Color.White.copy(alpha = 0.62f),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        } else {
+                            Spacer(Modifier.width(3.dp))
+                        }
+                        Text(
+                            text = "小时",
+                            modifier = Modifier.testTag("summary_hours_unit"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.62f),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        if (goalPercent != null) {
+                            Text(
+                                text = " · $goalPercent%",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = Color.White.copy(alpha = 0.62f),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                MonthLoadBar(
+                    summary = state.summary,
+                    targetMinutes = targetMinutes,
+                    onHeroDark = true,
                 )
-                SummaryMetric(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 16.dp),
-                    label = "日均",
-                    value = WorkLedgerMath.formatHours(averageMinutes),
-                    unit = "h",
-                    valueTag = "summary_average",
+            } else {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Text(
+                        text = WorkLedgerMath.formatHours(state.summary.totalMinutes),
+                        modifier = Modifier.testTag("summary_total"),
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 38.sp,
+                            lineHeight = 42.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = "小时",
+                        modifier = Modifier
+                            .padding(start = 6.dp, bottom = 6.dp)
+                            .testTag("summary_hours_unit"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.62f),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                MonthLoadBar(
+                    summary = state.summary,
+                    targetMinutes = targetMinutes,
+                    onHeroDark = true,
                 )
             }
-            Spacer(Modifier.height(12.dp))
-            MonthLoadBar(state.summary)
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -979,7 +1428,8 @@ fun MonthStats(
                         WorkLedgerMath.formatHoursWithUnit(state.summary.regularMinutes)
                     }",
                     style = MaterialTheme.typography.labelSmall,
-                    color = IosSecondaryLabel,
+                    color = Color.White.copy(alpha = 0.56f),
+                    maxLines = 1,
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
@@ -991,103 +1441,78 @@ fun MonthStats(
                         } · $overtimePercent%"
                     },
                     modifier = Modifier.testTag("summary_overtime"),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (state.summary.overtimeMinutes > 0) {
+                            FontWeight.SemiBold
+                        } else {
+                            FontWeight.Medium
+                        },
+                    ),
                     color = if (state.summary.overtimeMinutes > 0) {
-                        IosOrange
+                        HeroOvertimeAmber
                     } else {
-                        IosSecondaryLabel
+                        Color.White.copy(alpha = 0.56f)
                     },
+                    maxLines = 1,
                 )
             }
-            if (showIncome) {
-                Spacer(Modifier.height(10.dp))
-                IosDivider(startPadding = 0.dp)
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("summary_income_link")
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = "查看收入统计",
-                            onClick = onOpenStatistics,
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "预计应发 ${
-                            WorkLedgerMath.formatMoney(state.income.expectedPayCents)
-                        }",
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("summary_income"),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = IosGreen,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = "查看统计 ›",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = IosBlue,
-                    )
-                }
-            }
             Spacer(Modifier.height(12.dp))
-            Surface(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("record_today")
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = todayAction,
-                        onClick = onTodayClick,
-                    ),
-                shape = RoundedCornerShape(14.dp),
-                color = IosBlue,
+                    .height(0.5.dp)
+                    .background(Color.White.copy(alpha = 0.10f)),
+            )
+            Spacer(Modifier.height(11.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
+                SummaryMetric(
+                    modifier = Modifier.weight(1f),
+                    label = "出勤",
+                    value = state.summary.workingDays.toString(),
+                    unit = "天",
+                    valueTag = "summary_working_days",
+                    onDark = true,
+                )
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .background(Color.White.copy(alpha = 0.16f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Canvas(Modifier.size(17.dp)) {
-                            drawTodayGlyph(Color.White)
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = todayAction,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = Color.White,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = todayDetail,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Text(
-                        text = "›",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color.White.copy(alpha = 0.82f),
-                    )
-                }
+                        .width(0.5.dp)
+                        .height(32.dp)
+                        .background(Color.White.copy(alpha = 0.10f)),
+                )
+                SummaryMetric(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 12.dp),
+                    label = "日均",
+                    value = WorkLedgerMath.formatHours(averageMinutes),
+                    unit = "h",
+                    valueTag = "summary_average",
+                    onDark = true,
+                )
+                Box(
+                    modifier = Modifier
+                        .width(0.5.dp)
+                        .height(32.dp)
+                        .background(Color.White.copy(alpha = 0.10f)),
+                )
+                SummaryMetric(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 12.dp),
+                    label = "加班",
+                    value = WorkLedgerMath.formatHours(state.summary.overtimeMinutes),
+                    unit = "h",
+                    valueTag = "summary_overtime_hours",
+                    onDark = true,
+                    valueColor = if (state.summary.overtimeMinutes > 0) {
+                        HeroOvertimeAmber
+                    } else {
+                        Color.White
+                    },
+                )
             }
         }
     }
@@ -1100,35 +1525,50 @@ private fun SummaryMetric(
     value: String,
     unit: String,
     valueTag: String,
+    onDark: Boolean = false,
+    valueColor: Color? = null,
 ) {
     Column(modifier = modifier) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = IosSecondaryLabel,
+            color = if (onDark) Color.White.copy(alpha = 0.56f) else IosSecondaryLabel,
+            maxLines = 1,
         )
+        Spacer(Modifier.height(2.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 text = value,
                 modifier = Modifier.testTag(valueTag),
-                style = MaterialTheme.typography.headlineMedium,
-                color = IosLabel,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 20.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = valueColor ?: if (onDark) Color.White else IosLabel,
                 maxLines = 1,
                 softWrap = false,
             )
             Text(
                 text = unit,
-                modifier = Modifier.padding(start = 3.dp, bottom = 3.dp),
+                modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
                 style = MaterialTheme.typography.labelSmall,
-                color = IosSecondaryLabel,
+                color = (valueColor ?: if (onDark) Color.White else IosSecondaryLabel)
+                    .copy(alpha = 0.65f),
                 maxLines = 1,
+                softWrap = false,
             )
         }
     }
 }
 
 @Composable
-private fun MonthLoadBar(summary: MonthSummary) {
+private fun MonthLoadBar(
+    summary: MonthSummary,
+    targetMinutes: Int = 0,
+    onHeroDark: Boolean = false,
+) {
     val reduceMotion = LocalReduceMotion.current
     val targetProgress = if (summary.totalMinutes > 0) 1f else 0f
     val progress by animateFloatAsState(
@@ -1139,13 +1579,14 @@ private fun MonthLoadBar(summary: MonthSummary) {
         ),
         label = "month-load-progress",
     )
-    val regularFraction = if (summary.totalMinutes > 0) {
-        summary.regularMinutes.toFloat() / summary.totalMinutes
+    val denominator = maxOf(targetMinutes, summary.totalMinutes)
+    val regularFraction = if (denominator > 0) {
+        (summary.regularMinutes.toFloat() / denominator).coerceIn(0f, 1f)
     } else {
         0f
     }
-    val overtimeFraction = if (summary.totalMinutes > 0) {
-        summary.overtimeMinutes.toFloat() / summary.totalMinutes
+    val overtimeFraction = if (denominator > 0) {
+        (summary.overtimeMinutes.toFloat() / denominator).coerceIn(0f, 1f - regularFraction)
     } else {
         0f
     }
@@ -1165,19 +1606,22 @@ private fun MonthLoadBar(summary: MonthSummary) {
             .semantics { contentDescription = progressDescription },
     ) {
         val radius = CornerRadius(size.height / 2f, size.height / 2f)
-        drawRoundRect(color = IosFill, cornerRadius = radius)
+        drawRoundRect(
+            color = if (onHeroDark) Color.White.copy(alpha = 0.14f) else IosFill,
+            cornerRadius = radius,
+        )
         val regularWidth = size.width * regularFraction * progress
         val overtimeWidth = size.width * overtimeFraction * progress
         if (regularWidth > 0f) {
             drawRoundRect(
-                color = IosGreen,
+                color = if (onHeroDark) Color.White.copy(alpha = 0.92f) else IosBlue,
                 size = Size(regularWidth, size.height),
                 cornerRadius = radius,
             )
         }
         if (overtimeWidth > 0f) {
             drawRoundRect(
-                color = IosOrange,
+                color = if (onHeroDark) HeroOvertimeAmber else IosOrange,
                 topLeft = Offset(regularWidth, 0f),
                 size = Size(overtimeWidth, size.height),
                 cornerRadius = radius,
@@ -1216,17 +1660,64 @@ private fun CalendarCard(
                     },
                 )
             },
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(WorkLedgerTokens.CardRadius),
         color = ElevatedBackground,
     ) {
         Column(
             modifier = Modifier.padding(
-                start = 7.dp,
-                end = 7.dp,
+                start = 9.dp,
+                end = 9.dp,
                 top = 11.dp,
-                bottom = 8.dp,
+                bottom = 9.dp,
             ),
         ) {
+            val stackHeader = LocalWorkLedgerWindowSpec.current.stackRecordContextBar
+            if (stackHeader) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                        .testTag("record_context_bar"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "日历",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = IosLabel,
+                    )
+                    CalendarMonthStepperPill(
+                        month = state.selectedMonth,
+                        onPreviousMonth = onPreviousMonth,
+                        onNextMonth = onNextMonth,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 5.dp)
+                        .padding(bottom = 6.dp)
+                        .testTag("record_context_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "日历",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = IosLabel,
+                        maxLines = 1,
+                    )
+                    CalendarMonthStepperPill(
+                        month = state.selectedMonth,
+                        onPreviousMonth = onPreviousMonth,
+                        onNextMonth = onNextMonth,
+                    )
+                }
+            }
             WeekdayHeader(state.settings.workdays)
             Spacer(Modifier.height(4.dp))
             MonthGrid(
@@ -1245,16 +1736,91 @@ private fun CalendarCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 7.dp)
+                    .padding(horizontal = 5.dp)
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                LegendItem("白班", IosGreen)
+                val darkTheme = LocalLedgerDarkTheme.current
+                val holidayRose = if (darkTheme) HolidayAccentRoseDark else HolidayAccentRoseLight
+                val leaveColor = if (darkTheme) Color(0xFFFFB224) else Color(0xFFB85D00)
+                LegendItem("白班", IosBlue)
+                Spacer(Modifier.width(6.dp))
                 LegendItem("夜班", IosIndigo)
-                LegendItem("休息", IosSecondaryLabel)
-                LegendItem("请假", IosOrange)
-                LegendItem("节假日", IosOrange)
-                LegendItem("自定义", IosBlue)
+                Spacer(Modifier.width(6.dp))
+                LegendItem("加班", IosOrange)
+                Spacer(Modifier.width(6.dp))
+                LegendItem("休息", IosTertiaryLabel)
+                Spacer(Modifier.width(6.dp))
+                LegendItem("请假", leaveColor)
+                Spacer(Modifier.width(6.dp))
+                LegendItem("节假日", holidayRose)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarMonthStepperPill(
+    month: YearMonth,
+    onPreviousMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .testTag("record_month_header"),
+        shape = CircleShape,
+        color = IosFillSecondary,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "上一个月",
+                        onClick = onPreviousMonth,
+                    )
+                    .semantics { contentDescription = "上一个月" },
+                contentAlignment = Alignment.Center,
+            ) {
+                LedgerSymbolGlyph(
+                    symbol = "chevL",
+                    tint = IosSecondaryLabel,
+                    size = 16.dp,
+                )
+            }
+            Text(
+                text = chineseMonth(month.monthValue),
+                modifier = Modifier.padding(horizontal = 6.dp),
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = IosLabel,
+                maxLines = 1,
+            )
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "下一个月",
+                        onClick = onNextMonth,
+                    )
+                    .semantics { contentDescription = "下一个月" },
+                contentAlignment = Alignment.Center,
+            ) {
+                LedgerSymbolGlyph(
+                    symbol = "chevR",
+                    tint = IosSecondaryLabel,
+                    size = 16.dp,
+                )
             }
         }
     }
@@ -1289,7 +1855,7 @@ private fun WeekdayHeader(workdays: Set<DayOfWeek>) {
                 color = if (day in workdays) {
                     IosSecondaryLabel
                 } else {
-                    IosOrange.copy(alpha = 0.82f)
+                    IosTertiaryLabel
                 },
             )
         }
@@ -1408,14 +1974,17 @@ private fun CalendarDayCell(
             .padding(horizontal = 1.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        val darkTheme = LocalLedgerDarkTheme.current
+        val holidayRose = if (darkTheme) HolidayAccentRoseDark else HolidayAccentRoseLight
+        val todayRecorded = today && record != null
         Box(
             modifier = Modifier
                 .size(27.dp)
                 .then(
-                    if (today) {
-                        Modifier.background(IosBlue, CircleShape)
-                    } else {
-                        Modifier
+                    when {
+                        todayRecorded -> Modifier.background(PrimaryButtonBlue, CircleShape)
+                        today -> Modifier.border(1.5.dp, IosBlue, CircleShape)
+                        else -> Modifier
                     },
                 ),
             contentAlignment = Alignment.Center,
@@ -1423,15 +1992,16 @@ private fun CalendarDayCell(
             Text(
                 text = date.dayOfMonth.toString(),
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = if (today) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (today) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 color = when {
-                    today -> Color.White
+                    todayRecorded -> Color.White
+                    today -> IosBlue
                     mark.level == CalendarMarkLevel.CUSTOM && mark.forcesWorkday -> IosBlue
                     mark.level == CalendarMarkLevel.CUSTOM -> IosGreen
-                    mark.level == CalendarMarkLevel.OFFICIAL -> IosOrange
-                    mark.level == CalendarMarkLevel.PENDING -> IosOrange.copy(alpha = 0.62f)
-                    !isWorkday -> IosOrange
+                    mark.level == CalendarMarkLevel.OFFICIAL -> holidayRose
+                    mark.level == CalendarMarkLevel.PENDING -> holidayRose.copy(alpha = 0.65f)
+                    !isWorkday -> IosSecondaryLabel
                     else -> IosLabel
                 },
                 maxLines = 1,
@@ -1467,7 +2037,7 @@ private fun CalendarDayCell(
                         .align(Alignment.TopEnd)
                         .size(5.dp)
                         .background(
-                            IosOrange.copy(
+                            holidayRose.copy(
                                 alpha = if (mark.level == CalendarMarkLevel.PENDING) 0.55f else 1f,
                             ),
                             CircleShape,
@@ -1475,28 +2045,19 @@ private fun CalendarDayCell(
                 )
             }
         }
-        Spacer(Modifier.height(1.dp))
+        Spacer(Modifier.height(2.dp))
         if (badge != null) {
-            Box(
-                modifier = Modifier
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(badge.background)
-                    .padding(horizontal = 3.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = badge.text,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 8.sp,
-                        lineHeight = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = badge.foreground,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+            Text(
+                text = badge.text,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = if (badge.planned) FontWeight.Normal else FontWeight.SemiBold,
+                ),
+                color = badge.foreground,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }
@@ -1560,7 +2121,10 @@ private fun recordBadge(record: WorkDay): RecordBadge {
             record.shift == ShiftType.NIGHT ->
             RecordBadge("夜 $hours", IosIndigo, IosIndigoSoft)
 
-            else -> RecordBadge(hours, IosGreen, IosGreenSoft)
+            (record.overtimeMinutes ?: 0) > 0 ->
+                RecordBadge(hours, IosOrange, IosOrangeSoft)
+
+            else -> RecordBadge(hours, IosBlue, IosBlueSoft)
         }
     }
 

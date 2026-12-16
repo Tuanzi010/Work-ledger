@@ -603,9 +603,8 @@ private fun SettingsHero() {
         modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_hero"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(WorkLedgerTokens.CardRadius),
         color = ElevatedBackground,
-        border = BorderStroke(0.5.dp, IosSeparator.copy(alpha = 0.42f)),
     ) {
         Box(
             modifier = Modifier
@@ -613,32 +612,24 @@ private fun SettingsHero() {
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            IosBlueSoft.copy(alpha = 0.84f),
-                            ElevatedBackground.copy(alpha = 0.94f),
-                            IosOrangeSoft.copy(alpha = 0.48f),
+                            IosBlueSoft.copy(alpha = if (darkTheme) 0.50f else 0.72f),
+                            ElevatedBackground.copy(alpha = 0.96f),
                         ),
                     ),
                 )
                 .padding(horizontal = 16.dp, vertical = 15.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .background(
-                            ElevatedBackground.copy(
-                                alpha = if (darkTheme) 0.62f else 0.82f,
-                            ),
-                            CircleShape,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "设",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = IosBlue,
-                    )
-                }
+                LedgerIconTile(
+                    symbol = "隐",
+                    background = ElevatedBackground.copy(
+                        alpha = if (darkTheme) 0.70f else 0.90f,
+                    ),
+                    tint = IosBlue,
+                    tileSize = 44.dp,
+                    cornerRadius = 14.dp,
+                    iconSize = 22.dp,
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -1636,10 +1627,10 @@ private fun SettingsNavigationRow(
             )
         }
         Spacer(Modifier.width(6.dp))
-        Text(
-            text = "›",
-            style = MaterialTheme.typography.titleLarge,
-            color = IosTertiaryLabel,
+        LedgerSymbolGlyph(
+            symbol = "chevR",
+            tint = IosTertiaryLabel,
+            size = 16.dp,
         )
     }
 }
@@ -1678,10 +1669,10 @@ private fun SettingsActionRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            text = "›",
-            style = MaterialTheme.typography.titleLarge,
-            color = IosTertiaryLabel,
+        LedgerSymbolGlyph(
+            symbol = "chevR",
+            tint = IosTertiaryLabel,
+            size = 16.dp,
         )
     }
 }
@@ -1785,18 +1776,14 @@ private fun SettingsSymbol(
     background: Color,
     color: Color,
 ) {
-    Box(
-        modifier = Modifier
-            .size(32.dp)
-            .background(background, RoundedCornerShape(9.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = symbol,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp),
-            color = color,
-        )
-    }
+    LedgerIconTile(
+        symbol = symbol,
+        background = background,
+        tint = color,
+        tileSize = 36.dp,
+        cornerRadius = 11.dp,
+        iconSize = 18.dp,
+    )
 }
 
 private fun experimentalSubtitle(settings: UserSettings): String {

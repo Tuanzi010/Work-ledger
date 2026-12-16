@@ -11,6 +11,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -68,24 +74,32 @@ import androidx.compose.ui.unit.dp
 import com.workledger.app.domain.CustomIncomeAmount
 import com.workledger.app.domain.CustomIncomeCadence
 import com.workledger.app.domain.CycleForecast
+import com.workledger.app.domain.DayStatus
+import com.workledger.app.domain.IncomeAdjustmentType
 import com.workledger.app.domain.IncomeMode
 import com.workledger.app.domain.MonthInsight
+import com.workledger.app.domain.ShiftType
+import com.workledger.app.domain.WorkDay
 import com.workledger.app.domain.WorkLedgerMath
 import com.workledger.app.ui.theme.ElevatedBackground
 import com.workledger.app.ui.theme.IosBlue
 import com.workledger.app.ui.theme.IosBlueSoft
 import com.workledger.app.ui.theme.IosFill
+import com.workledger.app.ui.theme.IosFillSecondary
 import com.workledger.app.ui.theme.IosGreen
 import com.workledger.app.ui.theme.IosGreenSoft
 import com.workledger.app.ui.theme.IosIndigo
 import com.workledger.app.ui.theme.IosLabel
 import com.workledger.app.ui.theme.IosOrange
 import com.workledger.app.ui.theme.IosOrangeSoft
+import com.workledger.app.ui.theme.IosRed
 import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
 import com.workledger.app.ui.theme.LocalReduceMotion
+import com.workledger.app.ui.theme.OvertimeAccentBar
 import com.workledger.app.ui.theme.WorkLedgerMotion
+import com.workledger.app.ui.theme.WorkLedgerTokens
 import com.workledger.app.ui.theme.motionSpring
 import com.workledger.app.ui.theme.motionTween
 import kotlinx.coroutines.Job
@@ -95,6 +109,12 @@ import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
+enum class StatisticsViewScope(val label: String) {
+    MONTH("月度"),
+    CYCLE("周期"),
+    YEAR("年度"),
+}
+
 @Composable
 fun StatisticsScreen(
     state: LedgerUiState,
@@ -103,6 +123,7 @@ fun StatisticsScreen(
     onToday: () -> Unit,
     onSelectMonth: (YearMonth) -> Unit,
     onOpenIncomeSettings: () -> Unit,
+    onOpenIncomeAdjustments: () -> Unit = onOpenIncomeSettings,
     onOpenCloseout: () -> Unit = {},
     onOpenPending: () -> Unit = {},
     onOpenRecords: () -> Unit,
@@ -114,20 +135,14 @@ fun StatisticsScreen(
     val pageHorizontal = LocalWorkLedgerWindowSpec.current
         .horizontalPagePaddingDp.dp
     val collapsed = rememberTopBarCollapsed(scrollState)
-    val cycleLabel = statisticsCycleLabel(
+    var scopeName by rememberSaveable { mutableStateOf(StatisticsViewScope.MONTH.name) }
+    val viewScope = StatisticsViewScope.entries.firstOrNull { it.name == scopeName }
+        ?: StatisticsViewScope.MONTH
+    val monthSwitcherLabel = statisticsPeriodProgressLabel(
         settings = state.settings,
         month = state.selectedMonth,
+        today = state.today,
         anchorDate = state.selectedDate,
-    )
-    val monthSwitcherLabel = statisticsMonthSwitcherLabel(
-        settings = state.settings,
-        month = state.selectedMonth,
-        anchorDate = state.selectedDate,
-    )
-    val subtitle = RootTopBarCopy.statistics(
-        cycleLabel = cycleLabel,
-        modeLabel = state.settings.incomeMode.label,
-        hasIncome = state.settings.hasIncomeConfigured,
     )
     val forecast = state.cycleForecast ?: CycleForecast(
         cycle = state.cycleInsight.cycle
@@ -145,25 +160,16 @@ fun StatisticsScreen(
     Column(modifier = Modifier.fillMaxSize().testTag("statistics_screen")) {
         WorkLedgerTopBar(
             title = "统计",
-            subtitle = subtitle,
+            subtitle = "",
             leadingMark = TopBarMark.STATISTICS,
+            showLeadingMark = false,
             collapsed = collapsed,
             testTag = "statistics_top_bar",
             trailing = {
-                Surface(
-                    shape = CircleShape,
-                    color = IosBlueSoft,
-                ) {
-                    Text(
-                        text = "${state.selectedMonth.monthValue}月",
-                        modifier = Modifier
-                            .testTag("statistics_period_pill")
-                            .padding(horizontal = 11.dp, vertical = 7.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = IosBlue,
-                        maxLines = 1,
-                    )
-                }
+                StatisticsScopeSegmentedControl(
+                    selected = viewScope,
+                    onSelect = { scopeName = it.name },
+                )
             },
         )
         Column(
@@ -174,107 +180,572 @@ fun StatisticsScreen(
                 .testTag("statistics_scroll")
                 .padding(horizontal = pageHorizontal),
         ) {
-            Spacer(Modifier.height(12.dp))
-            StatisticsMonthSwitcher(
-                month = state.selectedMonth,
-                currentMonth = YearMonth.from(state.today),
-                cycleLabel = monthSwitcherLabel,
-                onPreviousMonth = onPreviousMonth,
-                onNextMonth = onNextMonth,
-                onToday = onToday,
-            )
+            Spacer(Modifier.height(8.dp))
+            when (viewScope) {
+                StatisticsViewScope.MONTH -> {
+                    StatisticsMonthSwitcher(
+                        month = state.selectedMonth,
+                        currentMonth = YearMonth.from(state.today),
+                        cycleLabel = monthSwitcherLabel,
+                        onPreviousMonth = onPreviousMonth,
+                        onNextMonth = onNextMonth,
+                        onToday = onToday,
+                    )
 
-            Spacer(Modifier.height(16.dp))
-            Box(
-                modifier = Modifier
-                    .testTag("payroll_settlement_card")
-                    .then(
-                        if (state.settings.hasIncomeConfigured) {
-                            Modifier
-                        } else {
-                            Modifier
-                                .testTag("statistics_income_setup")
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = "设置收入",
-                                    onClick = onOpenIncomeSettings,
-                                )
-                        },
-                    ),
-            ) {
-                CycleSummaryCard(
-                    state = state,
-                    forecast = forecast,
-                    onOpenIncome = onOpenIncomeSettings,
-                    onOpenCloseout = onOpenCloseout,
-                    onOpenPending = onOpenPending,
-                )
-            }
+                    Spacer(Modifier.height(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .testTag("payroll_settlement_card")
+                            .then(
+                                if (state.settings.hasIncomeConfigured) {
+                                    Modifier
+                                } else {
+                                    Modifier
+                                        .testTag("statistics_income_setup")
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "设置收入",
+                                            onClick = onOpenIncomeSettings,
+                                        )
+                                },
+                            ),
+                    ) {
+                        CycleSummaryCard(
+                            state = state,
+                            forecast = forecast,
+                            onOpenIncome = onOpenIncomeSettings,
+                            onOpenCloseout = onOpenCloseout,
+                            onOpenPending = onOpenPending,
+                        )
+                    }
 
-            if (state.cycleInsight.income.customIncomeAmounts.any {
-                    it.pendingDays > 0
+                    if (state.cycleInsight.income.customIncomeAmounts.any {
+                            it.pendingDays > 0
+                        }
+                    ) {
+                        Spacer(Modifier.height(12.dp))
+                        CustomIncomePendingCard(
+                            amounts = state.cycleInsight.income.customIncomeAmounts,
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    DailyHoursChartCard(
+                        month = state.selectedMonth,
+                        today = state.today,
+                        recordsByDate = state.recordsByDate,
+                        standardMinutes = state.settings.standardMinutes,
+                        totalMinutes = insight.summary.totalMinutes,
+                        targetMinutes = goalInsight.targetMinutes,
+                    )
+
+                    Spacer(Modifier.height(18.dp))
+                    StatisticsIncomeLinesSection(
+                        state = state,
+                        onOpenIncomeSettings = onOpenIncomeSettings,
+                        onOpenIncomeAdjustments = onOpenIncomeAdjustments,
+                    )
+
+                    Spacer(Modifier.height(20.dp))
+                    IosSectionHeader(text = goalInsight.goalRange.performanceTitle)
+                    TargetCard(
+                        insight = goalInsight,
+                        onOpenIncomeSettings = onOpenIncomeSettings,
+                        incomeMode = state.settings.incomeMode,
+                    )
+
+                    Spacer(Modifier.height(20.dp))
+                    IosSectionHeader(text = "工时走势")
+                    TrendCard(
+                        insights = state.insights,
+                        selectedMonth = state.selectedMonth,
+                        onSelectMonth = onSelectMonth,
+                    )
+
+                    Spacer(Modifier.height(20.dp))
+                    IosSectionHeader(text = "本月记录")
+                    RecordCard(
+                        insight = insight,
+                        onOpenRecords = onOpenRecords,
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    RhythmCard(insight = insight)
+
+                    Spacer(Modifier.height(20.dp))
+                    ReportEntryCard(onOpenReports = onOpenReports)
                 }
-            ) {
-                Spacer(Modifier.height(12.dp))
-                CustomIncomePendingCard(
-                    amounts = state.cycleInsight.income.customIncomeAmounts,
-                )
+
+                StatisticsViewScope.CYCLE -> {
+                    StatisticsMonthSwitcher(
+                        month = state.selectedMonth,
+                        currentMonth = YearMonth.from(state.today),
+                        cycleLabel = forecast.cycle.label,
+                        onPreviousMonth = onPreviousMonth,
+                        onNextMonth = onNextMonth,
+                        onToday = onToday,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Box(modifier = Modifier.testTag("payroll_settlement_card")) {
+                        CycleSummaryCard(
+                            state = state,
+                            forecast = forecast,
+                            onOpenIncome = onOpenIncomeSettings,
+                            onOpenCloseout = onOpenCloseout,
+                            onOpenPending = onOpenPending,
+                        )
+                    }
+                    if (state.cycleInsight.income.customIncomeAmounts.any { it.pendingDays > 0 }) {
+                        Spacer(Modifier.height(12.dp))
+                        CustomIncomePendingCard(
+                            amounts = state.cycleInsight.income.customIncomeAmounts,
+                        )
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    StatisticsIncomeLinesSection(
+                        state = state,
+                        onOpenIncomeSettings = onOpenIncomeSettings,
+                        onOpenIncomeAdjustments = onOpenIncomeAdjustments,
+                    )
+                }
+
+                StatisticsViewScope.YEAR -> {
+                    StatisticsYearOverviewSection(
+                        state = state,
+                        onSelectMonth = { month ->
+                            onSelectMonth(month)
+                            scopeName = StatisticsViewScope.MONTH.name
+                        },
+                        onOpenReports = onOpenReports,
+                    )
+                }
             }
-
-            Spacer(Modifier.height(20.dp))
-            IosSectionHeader(text = goalInsight.goalRange.performanceTitle)
-            TargetCard(
-                insight = goalInsight,
-                onOpenIncomeSettings = onOpenIncomeSettings,
-                incomeMode = state.settings.incomeMode,
-            )
-
-            Spacer(Modifier.height(20.dp))
-            IosSectionHeader(text = "工时走势")
-            TrendCard(
-                insights = state.insights,
-                selectedMonth = state.selectedMonth,
-                onSelectMonth = onSelectMonth,
-            )
-
-            Spacer(Modifier.height(20.dp))
-            IosSectionHeader(text = "本月记录")
-            RecordCard(
-                insight = insight,
-                onOpenRecords = onOpenRecords,
-            )
-
-            Spacer(Modifier.height(10.dp))
-            RhythmCard(insight = insight)
-
-            Spacer(Modifier.height(20.dp))
-            ReportEntryCard(onOpenReports = onOpenReports)
             // 悬浮底栏会盖住页面底部，给内容留出可滚到胶囊上方的空间。
             Spacer(Modifier.height(112.dp))
         }
     }
 }
 
-private fun statisticsCycleLabel(
+private fun statisticsPeriodProgressLabel(
     settings: com.workledger.app.domain.UserSettings,
     month: YearMonth,
-    anchorDate: java.time.LocalDate,
+    today: LocalDate,
+    anchorDate: LocalDate,
 ): String {
-    val monthlyCycle = settings.payCycleFor(month)
-    if (settings.incomeMode != com.workledger.app.domain.IncomeMode.WEEKLY) {
-        return monthlyCycle.label
+    if (settings.incomeMode == IncomeMode.WEEKLY) {
+        return statisticsMonthSwitcherLabel(settings, month, anchorDate)
     }
-    val cycles = settings.payCycleSchedule().cyclesOverlapping(
-        start = month.atDay(1),
-        end = month.atEndOfMonth(),
+    val cycle = settings.payCycleFor(month)
+    val startStr = "%02d.%02d".format(cycle.start.monthValue, cycle.start.dayOfMonth)
+    val endStr = "%02d.%02d".format(cycle.end.monthValue, cycle.end.dayOfMonth)
+    return when {
+        today.isBefore(cycle.start) -> "$startStr – $endStr · 未开始"
+        today.isAfter(cycle.end) -> {
+            val totalDays = ChronoUnit.DAYS.between(cycle.start, cycle.end) + 1
+            "$startStr – $endStr · 共 $totalDays 天"
+        }
+        else -> {
+            val elapsed = ChronoUnit.DAYS.between(cycle.start, today) + 1
+            "$startStr – $endStr · 已过 $elapsed 天"
+        }
+    }
+}
+
+@Composable
+private fun StatisticsScopeSegmentedControl(
+    selected: StatisticsViewScope,
+    onSelect: (StatisticsViewScope) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(IosFill)
+            .padding(3.dp)
+            .testTag("statistics_period_pill"),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StatisticsViewScope.entries.forEach { scope ->
+            val isSelected = scope == selected
+            Surface(
+                modifier = Modifier
+                    .heightIn(min = 30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .testTag("statistics_scope_${scope.name.lowercase()}")
+                    .clickable(
+                        role = Role.Tab,
+                        onClickLabel = "切换到${scope.label}统计",
+                        onClick = { onSelect(scope) },
+                    )
+                    .semantics {
+                        this.selected = isSelected
+                    },
+                shape = RoundedCornerShape(9.dp),
+                color = if (isSelected) ElevatedBackground else Color.Transparent,
+                shadowElevation = if (isSelected) 1.dp else 0.dp,
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = scope.label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (isSelected) IosLabel else IosSecondaryLabel,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private data class StatisticsIncomeLineEntry(
+    val title: String,
+    val detail: String,
+    val amountCents: Long,
+    val isDeduction: Boolean = false,
+)
+
+@Composable
+private fun StatisticsIncomeLinesSection(
+    state: LedgerUiState,
+    onOpenIncomeSettings: () -> Unit,
+    onOpenIncomeAdjustments: () -> Unit,
+) {
+    val income = state.cycleInsight.income
+    val modeLabel = state.settings.incomeMode.label
+    val lines = buildList {
+        if (state.settings.hasIncomeConfigured) {
+            add(
+                StatisticsIncomeLineEntry(
+                    title = "基本工资",
+                    detail = "${modeLabel}折算 · ${
+                        WorkLedgerMath.formatHoursWithUnit(income.regularMinutes)
+                    }",
+                    amountCents = income.regularPayCents,
+                ),
+            )
+            if (income.leavePayCents > 0L) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "计薪请假",
+                        detail = WorkLedgerMath.formatHoursWithUnit(income.paidLeaveMinutes),
+                        amountCents = income.leavePayCents,
+                    ),
+                )
+            }
+            val totalOtPay = income.workdayOvertimePayCents +
+                income.offdayOvertimePayCents +
+                income.holidayOvertimePayCents
+            if (totalOtPay > 0L || income.overtimeMinutes > 0) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "加班工资",
+                        detail = "累计加班 ${
+                            WorkLedgerMath.formatHoursWithUnit(income.overtimeMinutes)
+                        }",
+                        amountCents = totalOtPay,
+                    ),
+                )
+            }
+            if (income.fixedAllowanceCents > 0L) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "固定津贴",
+                        detail = "每个工资周期",
+                        amountCents = income.fixedAllowanceCents,
+                    ),
+                )
+            }
+            if (income.attendanceBonusCents > 0L) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "全勤奖",
+                        detail = "达标计入",
+                        amountCents = income.attendanceBonusCents,
+                    ),
+                )
+            }
+            if (income.mealAllowanceCents > 0L) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "餐补",
+                        detail = "按出勤日计入",
+                        amountCents = income.mealAllowanceCents,
+                    ),
+                )
+            }
+            if (income.transportAllowanceCents > 0L) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "交通补贴",
+                        detail = "按出勤日计入",
+                        amountCents = income.transportAllowanceCents,
+                    ),
+                )
+            }
+            income.customIncomeAmounts
+                .filter { it.amountCents > 0L }
+                .forEach { custom ->
+                    add(
+                        StatisticsIncomeLineEntry(
+                            title = custom.name,
+                            detail = custom.cadence.label,
+                            amountCents = custom.amountCents,
+                            isDeduction = custom.type == IncomeAdjustmentType.DEDUCTION,
+                        ),
+                    )
+                }
+            if (income.oneTimeBonusCents > 0L) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "一次性奖金",
+                        detail = "本周期增项",
+                        amountCents = income.oneTimeBonusCents,
+                    ),
+                )
+            }
+            if (income.oneTimeAllowanceCents > 0L) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "一次性补贴",
+                        detail = "本周期增项",
+                        amountCents = income.oneTimeAllowanceCents,
+                    ),
+                )
+            }
+            if (income.backPayCents > 0L) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "补发工资",
+                        detail = "本周期增项",
+                        amountCents = income.backPayCents,
+                    ),
+                )
+            }
+            if (income.deductionCents > 0L) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "固定扣款",
+                        detail = "每个工资周期",
+                        amountCents = income.deductionCents,
+                        isDeduction = true,
+                    ),
+                )
+            }
+            if (income.oneTimeDeductionCents > 0L) {
+                add(
+                    StatisticsIncomeLineEntry(
+                        title = "一次性扣款",
+                        detail = "本周期扣减",
+                        amountCents = income.oneTimeDeductionCents,
+                        isDeduction = true,
+                    ),
+                )
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "收入明细",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Medium,
+            ),
+            color = IosSecondaryLabel,
+        )
+        Text(
+            text = "管理一次性收入",
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .testTag("statistics_manage_adjustments")
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "管理一次性收入",
+                    onClick = onOpenIncomeAdjustments,
+                )
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Medium,
+            ),
+            color = IosBlue,
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    IosGroup(modifier = Modifier.testTag("statistics_income_lines_card")) {
+        if (!state.settings.hasIncomeConfigured) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button, onClick = onOpenIncomeSettings)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "尚未配置薪资标准",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = IosLabel,
+                    )
+                    Text(
+                        text = "设置月薪、时薪、日薪或周薪后自动生成分项账单",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = IosSecondaryLabel,
+                    )
+                }
+                Text(
+                    text = "去设置 ›",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = IosBlue,
+                )
+            }
+        } else {
+            lines.forEachIndexed { index, entry ->
+                if (index > 0) {
+                    IosDivider(startPadding = 16.dp, endPadding = 16.dp)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = entry.title,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = IosLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = entry.detail,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = IosSecondaryLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = if (entry.isDeduction) {
+                            "−${WorkLedgerMath.formatMoney(entry.amountCents)}"
+                        } else {
+                            WorkLedgerMath.formatMoney(entry.amountCents)
+                        },
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (entry.isDeduction) IosRed else IosLabel,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatisticsYearOverviewSection(
+    state: LedgerUiState,
+    onSelectMonth: (YearMonth) -> Unit,
+    onOpenReports: () -> Unit,
+) {
+    val year = state.selectedMonth.year
+    val yearInsights = state.insights.filter { it.month.year == year }
+    val yearMinutes = yearInsights.sumOf { it.summary.totalMinutes }
+    val yearOvertime = yearInsights.sumOf { it.summary.overtimeMinutes }
+    val yearDays = yearInsights.sumOf { it.summary.workingDays }
+    val yearPay = if (state.settings.hasIncomeConfigured) {
+        yearInsights.sumOf { it.income.expectedPayCents }
+    } else {
+        null
+    }
+
+    IosGroup(modifier = Modifier.testTag("statistics_year_overview_card")) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = "${year}年累计概览",
+                style = MaterialTheme.typography.labelMedium,
+                color = IosSecondaryLabel,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = yearPay?.let(WorkLedgerMath::formatMoney)
+                    ?: WorkLedgerMath.formatHoursWithUnit(yearMinutes),
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = IosLabel,
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("全年工时", style = MaterialTheme.typography.labelSmall, color = IosSecondaryLabel)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        WorkLedgerMath.formatHoursWithUnit(yearMinutes),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = IosLabel,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("全年加班", style = MaterialTheme.typography.labelSmall, color = IosSecondaryLabel)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        WorkLedgerMath.formatHoursWithUnit(yearOvertime),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (yearOvertime > 0) IosOrange else IosLabel,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("全年出勤", style = MaterialTheme.typography.labelSmall, color = IosSecondaryLabel)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "$yearDays 天",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = IosLabel,
+                    )
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(18.dp))
+    IosSectionHeader(text = "月度走势")
+    TrendCard(
+        insights = state.insights,
+        selectedMonth = state.selectedMonth,
+        onSelectMonth = onSelectMonth,
     )
-    if (cycles.isEmpty()) return monthlyCycle.label
-    return PayCycleCopy.statisticsLabel(
-        mode = settings.incomeMode,
-        month = month,
-        currentCycle = settings.payCycleContaining(anchorDate),
-        cyclesInMonth = cycles.size,
-    )
+    Spacer(Modifier.height(18.dp))
+    ReportEntryCard(onOpenReports = onOpenReports)
 }
 
 /**
@@ -368,36 +839,275 @@ private fun CustomIncomePendingCard(
 }
 
 @Composable
+private fun DailyHoursChartCard(
+    month: YearMonth,
+    today: LocalDate,
+    recordsByDate: Map<LocalDate, WorkDay>,
+    standardMinutes: Int,
+    totalMinutes: Int,
+    targetMinutes: Int,
+) {
+    val daysInMonth = month.lengthOfMonth()
+    val defaultSelectedDay = remember(month, today, recordsByDate) {
+        if (YearMonth.from(today) == month) {
+            today.dayOfMonth
+        } else {
+            (daysInMonth downTo 1).firstOrNull { d ->
+                recordsByDate[month.atDay(d)]?.status == DayStatus.WORKING
+            } ?: daysInMonth
+        }
+    }
+    var selectedDay by remember(month) { mutableIntStateOf(defaultSelectedDay) }
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    val dayMinutes = remember(month, recordsByDate, standardMinutes) {
+        (1..daysInMonth).map { day ->
+            val rec = recordsByDate[month.atDay(day)]
+            if (rec?.status == DayStatus.WORKING && rec.totalMinutes > 0) {
+                val ot = (rec.overtimeMinutes ?: (rec.totalMinutes - standardMinutes).coerceAtLeast(0))
+                    .coerceIn(0, rec.totalMinutes)
+                val reg = (rec.totalMinutes - ot).coerceAtLeast(0)
+                Triple(reg, ot, rec.shift == ShiftType.NIGHT)
+            } else {
+                Triple(0, 0, false)
+            }
+        }
+    }
+    val maxDayMinutes = remember(dayMinutes, standardMinutes) {
+        val peak = dayMinutes.maxOfOrNull { it.first + it.second } ?: 0
+        maxOf(peak, standardMinutes + 90, 600)
+    }
+    val safeSelected = selectedDay.coerceIn(1, daysInMonth)
+    val selectedTriple = dayMinutes[safeSelected - 1]
+    val selectedTotal = selectedTriple.first + selectedTriple.second
+    val subtitleRight = if (targetMinutes > 0) {
+        "${WorkLedgerMath.formatHoursWithUnit(totalMinutes)} / 目标 ${
+            WorkLedgerMath.formatHoursWithUnit(targetMinutes)
+        }"
+    } else {
+        "合计 ${WorkLedgerMath.formatHoursWithUnit(totalMinutes)}"
+    }
+
+    IosGroup(modifier = Modifier.testTag("statistics_daily_hours_card")) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "每日工时",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = IosLabel,
+                )
+                Text(
+                    text = subtitleRight,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = IosSecondaryLabel,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(136.dp)
+                    .testTag("statistics_daily_hours_chart"),
+            ) {
+                val chartWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                val topPaddingPx = with(density) { 26.dp.toPx() }
+                val bottomAxisPx = with(density) { 18.dp.toPx() }
+                val plotHeightPx = (with(density) { 136.dp.toPx() } - topPaddingPx - bottomAxisPx)
+                    .coerceAtLeast(1f)
+                val slotWidthPx = chartWidthPx / daysInMonth
+                val barWidthPx = (slotWidthPx * 0.56f).coerceIn(
+                    with(density) { 3.dp.toPx() },
+                    with(density) { 8.dp.toPx() },
+                )
+                val standardY = topPaddingPx + plotHeightPx *
+                    (1f - (standardMinutes.toFloat() / maxDayMinutes).coerceIn(0f, 1f))
+                val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f) }
+
+                val selectAtX: (Float) -> Unit = { x ->
+                    val nextDay = ((x / slotWidthPx).toInt() + 1).coerceIn(1, daysInMonth)
+                    if (nextDay != selectedDay) {
+                        selectedDay = nextDay
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+
+                val stubColor = IosFill
+                val normalColor = IosBlue.copy(alpha = 0.34f)
+                val nightColor = IosIndigo.copy(alpha = 0.38f)
+                val selectedNormalColor = IosBlue
+                val otColor = OvertimeAccentBar.copy(alpha = 0.58f)
+                val selectedOtColor = OvertimeAccentBar
+                val lineColor = IosSeparator
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(daysInMonth, chartWidthPx) {
+                            detectTapGestures { offset -> selectAtX(offset.x) }
+                        }
+                        .pointerInput(daysInMonth, chartWidthPx) {
+                            detectHorizontalDragGestures { change, _ ->
+                                change.consume()
+                                selectAtX(change.position.x)
+                            }
+                        },
+                ) {
+                    val plotBottom = size.height - bottomAxisPx
+                    drawLine(
+                        color = lineColor,
+                        start = Offset(0f, standardY),
+                        end = Offset(size.width, standardY),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = dashEffect,
+                    )
+                    val stubHeight = 4.dp.toPx()
+                    val gap = 1.5.dp.toPx()
+                    val radius = CornerRadius(barWidthPx / 2f, barWidthPx / 2f)
+
+                    dayMinutes.forEachIndexed { idx, (reg, ot, isNight) ->
+                        val day = idx + 1
+                        val isSel = day == safeSelected
+                        val left = idx * slotWidthPx + (slotWidthPx - barWidthPx) / 2f
+                        val total = reg + ot
+                        if (total <= 0) {
+                            drawRoundRect(
+                                color = if (isSel) IosBlue.copy(alpha = 0.45f) else stubColor,
+                                topLeft = Offset(left, plotBottom - stubHeight),
+                                size = Size(barWidthPx, stubHeight),
+                                cornerRadius = radius,
+                            )
+                        } else {
+                            val regH = (reg.toFloat() / maxDayMinutes * plotHeightPx)
+                                .coerceAtLeast(if (reg > 0) 3.dp.toPx() else 0f)
+                            val otH = (ot.toFloat() / maxDayMinutes * plotHeightPx)
+                                .coerceAtLeast(if (ot > 0) 3.dp.toPx() else 0f)
+                            if (reg > 0) {
+                                drawRoundRect(
+                                    color = when {
+                                        isSel -> selectedNormalColor
+                                        isNight -> nightColor
+                                        else -> normalColor
+                                    },
+                                    topLeft = Offset(left, plotBottom - regH),
+                                    size = Size(barWidthPx, regH),
+                                    cornerRadius = radius,
+                                )
+                            }
+                            if (ot > 0) {
+                                val otBottom = if (reg > 0) plotBottom - regH - gap else plotBottom
+                                drawRoundRect(
+                                    color = if (isSel) selectedOtColor else otColor,
+                                    topLeft = Offset(left, (otBottom - otH).coerceAtLeast(topPaddingPx)),
+                                    size = Size(barWidthPx, otH),
+                                    cornerRadius = radius,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 标准工时参考标签固定靠左，避开右侧气泡提示。
+                Text(
+                    text = "标准 ${WorkLedgerMath.formatHoursWithUnit(standardMinutes)}",
+                    modifier = Modifier.offset {
+                        IntOffset(
+                            x = 0,
+                            y = (standardY - with(density) { 15.dp.toPx() })
+                                .roundToInt()
+                                .coerceAtLeast(0),
+                        )
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IosTertiaryLabel,
+                    maxLines = 1,
+                )
+
+                // 选中日期悬浮气泡，自动夹紧左右边界防止裁剪。
+                val tipWidthDp = 82.dp
+                val tipWidthPx = with(density) { tipWidthDp.toPx() }
+                val selCenterX = (safeSelected - 0.5f) * slotWidthPx
+                val tipX = (selCenterX - tipWidthPx / 2f)
+                    .coerceIn(0f, (chartWidthPx - tipWidthPx).coerceAtLeast(0f))
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(tipX.roundToInt(), 0) }
+                        .width(tipWidthDp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(IosLabel)
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (selectedTotal > 0) {
+                            "${safeSelected}日 · ${WorkLedgerMath.formatHoursWithUnit(selectedTotal)}"
+                        } else {
+                            "${safeSelected}日 · 未记"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = ElevatedBackground,
+                        maxLines = 1,
+                    )
+                }
+
+                // 固定 5 个横轴刻度，避免大字体下拥挤重叠。
+                val ticks = listOf(1, 8, 15, 22, minOf(29, daysInMonth))
+                ticks.forEach { d ->
+                    val cx = (d - 0.5f) * slotWidthPx
+                    val labelW = with(density) { 22.dp.toPx() }
+                    Text(
+                        text = d.toString(),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset {
+                                IntOffset(
+                                    x = (cx - labelW / 2f)
+                                        .coerceIn(0f, (chartWidthPx - labelW).coerceAtLeast(0f))
+                                        .roundToInt(),
+                                    y = 0,
+                                )
+                            }
+                            .width(22.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (d == safeSelected) IosBlue else IosTertiaryLabel,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReportEntryCard(onOpenReports: () -> Unit) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onOpenReports)
             .testTag("statistics_open_reports"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(WorkLedgerTokens.CardRadius),
         color = ElevatedBackground,
-        border = androidx.compose.foundation.BorderStroke(
-            0.5.dp,
-            IosSeparator.copy(alpha = 0.35f),
-        ),
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(IosBlueSoft),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "表",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = IosBlue,
-                )
-            }
+            LedgerIconTile(
+                symbol = "表",
+                background = IosBlueSoft,
+                tint = IosBlue,
+                tileSize = 40.dp,
+                cornerRadius = 13.dp,
+                iconSize = 20.dp,
+            )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -429,64 +1139,78 @@ private fun StatisticsMonthSwitcher(
     onNextMonth: () -> Unit,
     onToday: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = ElevatedBackground,
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StatisticsMonthArrow(
-                symbol = "‹",
-                description = "统计上一个月",
-                testTag = "stats_previous_month",
-                onClick = onPreviousMonth,
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = WorkLedgerMath.formatMonth(month),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = IosLabel,
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Text(
+                text = cycleLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = IosSecondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (month != currentMonth) {
+            Surface(
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .testTag("stats_today")
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "回到本月",
+                        onClick = onToday,
+                    ),
+                shape = CircleShape,
+                color = IosBlueSoft,
             ) {
                 Text(
-                    text = WorkLedgerMath.formatMonth(month),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = IosLabel,
-                )
-                Text(
-                    text = cycleLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = IosSecondaryLabel,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    text = "本月",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = IosBlue,
                 )
             }
-            if (month != currentMonth) {
-                Surface(
+        }
+        Surface(
+            shape = CircleShape,
+            color = ElevatedBackground,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatisticsMonthArrow(
+                    symbol = "‹",
+                    description = "统计上一个月",
+                    testTag = "stats_previous_month",
+                    onClick = onPreviousMonth,
+                )
+                Box(
                     modifier = Modifier
-                        .testTag("stats_today")
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = "回到本月",
-                            onClick = onToday,
-                        ),
-                    shape = CircleShape,
-                    color = IosBlueSoft,
-                ) {
-                    Text(
-                        text = "本月",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = IosBlue,
-                    )
-                }
+                        .width(0.5.dp)
+                        .height(16.dp)
+                        .background(IosSeparator),
+                )
+                StatisticsMonthArrow(
+                    symbol = "›",
+                    description = "统计下一个月",
+                    testTag = "stats_next_month",
+                    onClick = onNextMonth,
+                )
             }
-            StatisticsMonthArrow(
-                symbol = "›",
-                description = "统计下一个月",
-                testTag = "stats_next_month",
-                onClick = onNextMonth,
-            )
         }
     }
 }
@@ -500,18 +1224,17 @@ private fun StatisticsMonthArrow(
 ) {
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(40.dp)
             .clip(CircleShape)
-            .background(IosFill)
             .testTag(testTag)
             .clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = symbol,
-            style = MaterialTheme.typography.headlineMedium,
-            color = IosBlue,
+        LedgerSymbolGlyph(
+            symbol = if (symbol == "‹") "chevL" else "chevR",
+            tint = IosLabel,
+            size = 17.dp,
         )
     }
 }
@@ -1242,12 +1965,6 @@ private fun RhythmCard(insight: MonthInsight) {
                     color = IosOrange,
                 )
             }
-            Spacer(Modifier.height(11.dp))
-            Text(
-            text = "按每周工作日设置划分计划日",
-                style = MaterialTheme.typography.labelSmall,
-                color = IosTertiaryLabel,
-            )
         }
     }
 }

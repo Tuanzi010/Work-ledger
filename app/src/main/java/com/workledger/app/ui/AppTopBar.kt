@@ -88,6 +88,7 @@ fun WorkLedgerTopBar(
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
     leadingMark: TopBarMark = TopBarMark.BRAND,
+    showLeadingMark: Boolean = true,
     collapsed: Boolean = false,
     testTag: String? = null,
     trailing: @Composable () -> Unit = {},
@@ -95,7 +96,7 @@ fun WorkLedgerTopBar(
     val detail = onBack != null
     val reduceMotion = LocalReduceMotion.current
     val fontScale = LocalDensity.current.fontScale
-    val showBrandMark = fontScale < 1.6f
+    val showBrandMark = showLeadingMark && fontScale < 1.6f
     val glassProgress = rememberLiquidGlassProgress()
     // The top bar uses one tuned surface; it is no longer user-adjustable.
     val backgroundOpacity = 0.86f
@@ -112,10 +113,10 @@ fun WorkLedgerTopBar(
         label = "top-bar-collapse",
     )
     val verticalPadding = lerp(8.dp, 3.dp, collapseProgress)
-    val rowHeight = lerp(48.dp, 40.dp, collapseProgress)
-    val markSize = lerp(40.dp, 30.dp, collapseProgress)
-    val titleSize = lerp(24.sp, 18.sp, collapseProgress)
-    val titleLineHeight = lerp(30.sp, 24.sp, collapseProgress)
+    val rowHeight = lerp(46.dp, 40.dp, collapseProgress)
+    val markSize = lerp(38.dp, 30.dp, collapseProgress)
+    val titleSize = lerp(27.sp, 19.sp, collapseProgress)
+    val titleLineHeight = lerp(33.sp, 24.sp, collapseProgress)
     val topBarBaseColor = liquidGlassTopBarBaseColor(
         glassProgress = glassProgress,
         backgroundOpacity = backgroundOpacity,
@@ -219,13 +220,13 @@ fun WorkLedgerTopBar(
                             modifier = Modifier
                                 .size(markSize)
                                 .clip(CircleShape)
-                                .background(IosBlueSoft.copy(alpha = 0.9f)),
+                                .background(com.workledger.app.ui.theme.ElevatedBackground),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = "‹",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = IosBlue,
+                            LedgerSymbolGlyph(
+                                symbol = "chevL",
+                                tint = IosLabel,
+                                size = 18.dp,
                             )
                         }
                     }
@@ -271,7 +272,7 @@ fun WorkLedgerTopBar(
                         trailing()
                     }
                     AnimatedVisibility(
-                        visible = !collapsed,
+                        visible = !collapsed && subtitle.isNotBlank(),
                         enter = fadeIn(
                             motionTween(
                                 WorkLedgerMotion.FastMillis,

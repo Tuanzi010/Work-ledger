@@ -304,43 +304,31 @@ fun ReportScreen(
 
             Spacer(Modifier.height(WorkLedgerTokens.SectionGap))
             IosSectionHeader(text = "导出")
-            IosGroup {
-                Column(modifier = Modifier.padding(WorkLedgerTokens.CardPadding)) {
-                    Text(
-                text = "文件只保存在你选择的位置",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = IosSecondaryLabel,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ExportButton(
-                            label = "PDF",
-                            testTag = "report_export_pdf",
-                            primary = true,
-                            onClick = { onExportPdf(report, title) },
-                        )
-                        ExportButton(
-                            label = "长图",
-                            testTag = "report_export_image",
-                            onClick = { onExportImage(report, title) },
-                        )
-                        ExportButton(
-                            label = "ICS",
-                            testTag = "report_export_ics",
-                            onClick = { onExportIcs(report, title) },
-                        )
-                    }
-                    Spacer(Modifier.height(9.dp))
-                    Text(
-                text = "ICS 可导入系统日历，位置由系统决定",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = IosSecondaryLabel,
-                    )
-                }
+    IosGroup {
+        Column(modifier = Modifier.padding(WorkLedgerTokens.CardPadding)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ExportButton(
+                    label = "导出 PDF",
+                    testTag = "report_export_pdf",
+                    primary = true,
+                    onClick = { onExportPdf(report, title) },
+                )
+                ExportButton(
+                    label = "长图",
+                    testTag = "report_export_image",
+                    onClick = { onExportImage(report, title) },
+                )
+                ExportButton(
+                    label = "ICS 日历",
+                    testTag = "report_export_ics",
+                    onClick = { onExportIcs(report, title) },
+                )
             }
+        }
+    }
             Spacer(Modifier.height(28.dp))
         }
     }
@@ -488,9 +476,8 @@ private fun ReportSummaryCard(
     var detailsExpanded by rememberSaveable { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(WorkLedgerTokens.PrimaryCardRadius),
+        shape = RoundedCornerShape(WorkLedgerTokens.CardRadius),
         color = ElevatedBackground,
-        border = BorderStroke(0.5.dp, IosSeparator.copy(alpha = 0.35f)),
     ) {
         Column(modifier = Modifier.padding(WorkLedgerTokens.CardPadding)) {
             Text(
@@ -598,13 +585,8 @@ private fun ReportSummaryCard(
                     report.fixedDeductionCents + report.oneTimeDeductionCents,
                     negative = true,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
             }
-            Text(
-                text = "逐日收入按当前配置估算，不含社保与个税",
-                style = MaterialTheme.typography.bodySmall,
-                color = IosSecondaryLabel,
-            )
         }
     }
 }
@@ -873,26 +855,28 @@ private fun RowScope.ExportButton(
     primary: Boolean = false,
     onClick: () -> Unit,
 ) {
-    OutlinedButton(
+    Surface(
         onClick = onClick,
         modifier = Modifier
             .weight(1f)
             .heightIn(min = 46.dp)
             .testTag(testTag),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(
-            0.8.dp,
-            if (primary) IosBlue else IosSeparator,
-        ),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (primary) IosBlueSoft else ElevatedBackground,
-            contentColor = IosBlue,
-        ),
+        shape = RoundedCornerShape(14.dp),
+        color = if (primary) com.workledger.app.ui.theme.PrimaryButtonBlue else IosFill,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-        )
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 11.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = if (primary) androidx.compose.ui.graphics.Color.White else IosLabel,
+                maxLines = 1,
+            )
+        }
     }
 }
 

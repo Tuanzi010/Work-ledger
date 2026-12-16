@@ -87,6 +87,7 @@ import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
 import com.workledger.app.ui.theme.LocalReduceMotion
+import com.workledger.app.ui.theme.PrimaryButtonBlue
 import com.workledger.app.ui.theme.SnackbarBackground
 import com.workledger.app.ui.theme.WorkLedgerMotion
 import com.workledger.app.ui.theme.motionSpring
@@ -362,9 +363,9 @@ fun <T> IosSegmentedControl(
             .then(
                 controlTag?.let { tag -> Modifier.testTag(tag) } ?: Modifier,
             )
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(IosFill)
-            .padding(2.dp),
+            .padding(3.dp),
     ) {
         if (cellWidthPx > 0f) {
             Box(
@@ -372,18 +373,11 @@ fun <T> IosSegmentedControl(
                     .align(Alignment.CenterStart)
                     .offset { IntOffset(displayOffset.roundToInt(), 0) }
                     .width(with(density) { cellWidthPx.toDp() })
-                    // Match the 48dp segment row. The surrounding control has
-                    // a 2dp inset, so the thumb now keeps the same 2dp gap on
-                    // top, bottom, left and right instead of 5dp vertically.
                     .height(WorkLedgerTokens.TouchTarget)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(IosBlueSoft.copy(alpha = 0.95f))
-                    .testTag("segmented_control_selection")
-                    .border(
-                        width = 0.5.dp,
-                        color = IosBlue.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(7.dp),
-                    ),
+                    .shadow(1.5.dp, RoundedCornerShape(9.dp), ambientColor = Color.Black.copy(alpha = 0.08f))
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(ElevatedBackground)
+                    .testTag("segmented_control_selection"),
             )
         }
         Row(
@@ -471,8 +465,10 @@ fun <T> IosSegmentedControl(
                 ) {
                     Text(
                         text = label(option),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = lerp(IosSecondaryLabel, IosBlue, selection),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = lerp(IosSecondaryLabel, IosLabel, selection),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -664,7 +660,7 @@ fun IosPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     loading: Boolean = false,
-    containerColor: Color = IosBlue,
+    containerColor: Color = PrimaryButtonBlue,
 ) {
     Button(
         onClick = onClick,

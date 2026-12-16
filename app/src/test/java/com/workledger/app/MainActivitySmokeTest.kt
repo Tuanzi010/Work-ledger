@@ -331,7 +331,7 @@ class MainActivitySmokeTest {
         composeRule.onNodeWithTag("tab_record").performClick()
         waitForTag("record_screen")
         composeRule.onNodeWithTag("summary_income", useUnmergedTree = true)
-            .assertTextEquals("预计应发 ¥285.00")
+            .assertTextEquals("¥285.00")
         composeRule.onNodeWithTag("summary_income_link").assertIsDisplayed()
         captureActivity("ledger-home.png")
 
@@ -380,7 +380,7 @@ class MainActivitySmokeTest {
         waitForTag("editor_income")
         composeRule.onNodeWithTag("editor_income").assertTextEquals("¥285.00")
         captureSheet("ledger-editor.png")
-        composeRule.onNodeWithText("关闭").performClick()
+        composeRule.onNodeWithTag("day_editor_close").performClick()
         waitForTagGone("editor_income")
 
         // Deleting remains recoverable.
@@ -476,7 +476,7 @@ class MainActivitySmokeTest {
         composeRule.onNodeWithTag("summary_total").assertTextEquals("9")
         composeRule.onNodeWithTag("summary_overtime").assertTextEquals("加班 0.5h · 6%")
         composeRule.onNodeWithTag("summary_income", useUnmergedTree = true)
-            .assertTextEquals("预计应发 ¥277.50")
+            .assertTextEquals("¥277.50")
 
         composeRule.onNodeWithTag("tab_stats").performClick()
         waitForTag("statistics_screen")
@@ -492,7 +492,7 @@ class MainActivitySmokeTest {
         waitForTag("record_screen")
         composeRule.onNodeWithTag("summary_total").assertTextEquals("9")
         composeRule.onNodeWithTag("summary_income", useUnmergedTree = true)
-            .assertTextEquals("预计应发 ¥277.50")
+            .assertTextEquals("¥277.50")
         composeRule.onNodeWithTag("record_month_header").performScrollTo()
         captureActivity("ledger-home.png")
 
@@ -515,7 +515,7 @@ class MainActivitySmokeTest {
         composeRule.onNodeWithTag("day_detail_time_range").assertIsDisplayed()
         captureSheet("ledger-timed-day-detail.png")
 
-        composeRule.onNodeWithText("关闭").performClick()
+        composeRule.onNodeWithTag("day_detail_close").performClick()
         waitForTagGone("day_detail_sheet")
         composeRule.onNodeWithTag("tab_profile").performClick()
         waitForTag("profile_screen")
@@ -705,12 +705,12 @@ class MainActivitySmokeTest {
         composeRule.onNodeWithTag("tab_record").performClick()
         waitForTag("record_screen")
         composeRule.onNodeWithTag("summary_income", useUnmergedTree = true)
-            .assertTextEquals("预计应发 ¥853.52")
+            .assertTextEquals("¥853.52")
         captureActivity("ledger-home.png")
         composeRule.onNodeWithTag("record_today").performClick()
         waitForTag("day_detail_hours")
         composeRule.onNodeWithTag("day_income").assertTextEquals("¥378.52")
-        composeRule.onNodeWithText("关闭").performClick()
+        composeRule.onNodeWithTag("day_detail_close").performClick()
         waitForTagGone("day_detail_sheet")
 
         // Switching back to hourly must not erase the saved monthly values.
@@ -813,7 +813,7 @@ class MainActivitySmokeTest {
         pressSystemBack()
         waitForTag("profile_screen")
         composeRule.onNodeWithTag("profile_current_work_name", useUnmergedTree = true)
-            .assertTextEquals("当前工作 · 夜班兼职")
+            .assertTextEquals("夜班兼职")
         composeRule.onNodeWithTag("tab_record").performClick()
         waitForTag("record_screen")
         composeRule.onNodeWithTag("record_current_work_name", useUnmergedTree = true)
@@ -839,7 +839,7 @@ class MainActivitySmokeTest {
         pressSystemBack()
         waitForTag("profile_screen")
         composeRule.onNodeWithTag("profile_current_work_name", useUnmergedTree = true)
-            .assertTextEquals("当前工作 · 我的工作")
+            .assertTextEquals("我的工作")
 
         // v0.15: leave type, half-day, paid leave and one-time income.
         composeRule.onNodeWithTag("tab_record").performClick()

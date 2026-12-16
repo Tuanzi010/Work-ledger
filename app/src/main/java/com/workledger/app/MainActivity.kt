@@ -33,8 +33,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -118,6 +121,7 @@ import com.workledger.app.ui.ProfileRoute
 import com.workledger.app.ui.ProfileArchiveImportPreview
 import com.workledger.app.ui.ProfileArchiveImportSheet
 import com.workledger.app.ui.ProfileScreen
+import com.workledger.app.ui.ProfileYearSnapshot
 import com.workledger.app.ui.ProjectAboutScreen
 import com.workledger.app.ui.PendingItemsSheet
 import com.workledger.app.ui.RecordSearchScreen
@@ -1481,7 +1485,7 @@ private fun WorkLedgerRoot(
     val snackbarBottomPadding = when {
         showingStatisticsSubpage && recordBatchBarVisible -> 112.dp
         showingProfileSubpage || showingStatisticsSubpage -> 20.dp
-        selectedTab == MainTab.RECORD -> 94.dp
+        selectedTab == MainTab.RECORD -> 166.dp
         else -> 94.dp
     }
 
@@ -1642,6 +1646,9 @@ private fun WorkLedgerRoot(
                                 selectedTabName = MainTab.PROFILE.name
                                 openProfileRoute(ProfileRoute.PROFILES)
                             },
+                            onOpenPending = {
+                                showPendingItemsSheet = true
+                            },
                         )
 
                         MainTab.STATISTICS -> when (statisticsRoute) {
@@ -1654,6 +1661,10 @@ private fun WorkLedgerRoot(
                                 onOpenIncomeSettings = {
                                     selectedTabName = MainTab.PROFILE.name
                                     openProfileRoute(ProfileRoute.INCOME)
+                                },
+                                onOpenIncomeAdjustments = {
+                                    selectedTabName = MainTab.PROFILE.name
+                                    openProfileRoute(ProfileRoute.INCOME_ADJUSTMENTS)
                                 },
                                 onOpenCloseout = {
                                     statisticsRouteName =
@@ -1855,6 +1866,37 @@ private fun WorkLedgerRoot(
                                     openProfileRoute(ProfileRoute.HOLIDAYS)
                                 },
                                 appLockEnabled = appLockConfig.isActive,
+                                shiftTemplateCount = state.shiftTemplates.size,
+                                closeoutCountThisYear = state.closeouts.count {
+                                    it.cycleEnd.year == state.today.year &&
+                                        it.status == com.workledger.app.domain.CloseoutStatus.CLOSED
+                                },
+                                onOpenCloseoutHistory = {
+                                    selectedTabName = MainTab.STATISTICS.name
+                                    statisticsRouteName = StatisticsRoute.CLOSE_OUT.name
+                                },
+                                yearSnapshot = run {
+                                    val yearInsights = state.insights.filter {
+                                        it.month.year == state.today.year
+                                    }
+                                    val yearMinutes = yearInsights.sumOf { it.summary.totalMinutes }
+                                    val yearDays = yearInsights.sumOf {
+                                        it.summary.workingDays + it.summary.restDays + it.summary.leaveDays
+                                    }
+                                    val yearPay = if (state.settings.hasIncomeConfigured) {
+                                        yearInsights.sumOf { it.income.expectedPayCents }
+                                    } else {
+                                        null
+                                    }
+                                    ProfileYearSnapshot(
+                                        totalMinutes = yearMinutes,
+                                        expectedPayCents = yearPay,
+                                        recordedDays = yearDays,
+                                    )
+                                },
+                                onOpenGlobalSearch = {
+                                    openProfileRoute(ProfileRoute.GLOBAL_SEARCH)
+                                },
                             )
 
                             ProfileRoute.SETTINGS -> SettingsCenterScreen(
@@ -2499,8 +2541,25 @@ private fun WorkLedgerRoot(
             }
 
                 if (!showingProfileSubpage && !showingStatisticsSubpage) {
+                if (selectedTab != MainTab.RECORD) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(104.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0f to Color.Transparent,
+                                        0.62f to SystemBackground.copy(alpha = 0.88f),
+                                        1f to SystemBackground,
+                                    ),
+                                ),
+                            ),
+                    )
+                }
                 // 底栏是真正的悬浮层：页面铺满整屏并继续绘制到胶囊后面，
-                // 只有白色胶囊本身遮挡内容，其余区域透明且不拦截触摸。
+                // 只有小巧居中胶囊本身遮挡内容，其余区域透明且不拦截触摸。
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -2622,6 +2681,19 @@ private fun WorkLedgerRoot(
                 cycleRecords = dayCycleRecords,
                 today = sheetState.today,
                 holidayPayMultipliers = sheetState.holidayPayMultipliers,
+                onSelectDate = { nextDate ->
+                    if (!nextDate.isAfter(sheetState.today)) {
+                        viewModel.selectDate(nextDate)
+                        openDaySheet(
+                            resolveDaySheetTarget(
+                                date = nextDate,
+                                today = sheetState.today,
+                                record = archiveRecords.firstOrNull { it.date == nextDate }
+                                    ?: sheetState.recordsByDate[nextDate],
+                            ),
+                        )
+                    }
+                },
                 onDismiss = ::dismissDaySheet,
                 onEdit = { openDaySheet(target.beginEditing()) },
             )
@@ -2643,6 +2715,20 @@ private fun WorkLedgerRoot(
                 cycleRecords = dayCycleRecords,
                 today = sheetState.today,
                 holidayPayMultipliers = sheetState.holidayPayMultipliers,
+                onSelectDate = { nextDate ->
+                    if (!nextDate.isAfter(sheetState.today)) {
+                        viewModel.selectDate(nextDate)
+                        val nextRecord = archiveRecords.firstOrNull { it.date == nextDate }
+                            ?: sheetState.recordsByDate[nextDate]
+                        openDaySheet(
+                            if (nextRecord != null) {
+                                DaySheetTarget.Edit(nextDate, nextRecord)
+                            } else {
+                                DaySheetTarget.New(nextDate)
+                            },
+                        )
+                    }
+                },
                 onDismiss = ::dismissDaySheet,
                 onSave = { draft -> viewModel.saveDay(draft) },
                 onSaveRecordTemplate = viewModel::saveRecordTemplate,
@@ -2677,6 +2763,20 @@ private fun WorkLedgerRoot(
                 cycleRecords = dayCycleRecords,
                 today = sheetState.today,
                 holidayPayMultipliers = sheetState.holidayPayMultipliers,
+                onSelectDate = { nextDate ->
+                    if (!nextDate.isAfter(sheetState.today)) {
+                        viewModel.selectDate(nextDate)
+                        val nextRecord = archiveRecords.firstOrNull { it.date == nextDate }
+                            ?: sheetState.recordsByDate[nextDate]
+                        openDaySheet(
+                            if (nextRecord != null) {
+                                DaySheetTarget.Edit(nextDate, nextRecord)
+                            } else {
+                                DaySheetTarget.New(nextDate)
+                            },
+                        )
+                    }
+                },
                 onDismiss = ::dismissDaySheet,
                 onSave = { draft -> viewModel.saveDay(draft) },
                 onSaveRecordTemplate = viewModel::saveRecordTemplate,

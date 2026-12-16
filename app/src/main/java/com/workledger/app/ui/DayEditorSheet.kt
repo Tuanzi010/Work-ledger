@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -41,6 +42,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -63,10 +65,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -103,6 +108,7 @@ import com.workledger.app.ui.theme.IosLabel
 import com.workledger.app.ui.theme.IosOrange
 import com.workledger.app.ui.theme.IosOrangeSoft
 import com.workledger.app.ui.theme.IosRed
+import com.workledger.app.ui.theme.IosRedSoft
 import com.workledger.app.ui.theme.IosSecondaryLabel
 import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosTertiaryLabel
@@ -137,6 +143,7 @@ fun DayEditorSheet(
     today: LocalDate = LocalDate.now(),
     /** 与收入计算同源的节假日倍率表；它的键决定哪些日期不进池。 */
     holidayPayMultipliers: Map<LocalDate, Int> = settings.holidayPayMultipliers(),
+    onSelectDate: ((LocalDate) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (DayDraft) -> Unit,
     onSaveRecordTemplate: (RecordTemplate) -> Unit = {},
@@ -729,9 +736,10 @@ fun DayEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = ElevatedBackground.copy(alpha = sheetSurfaceOpacity),
         scrimColor = Color.Black.copy(
-            alpha = 0.20f + 0.12f * (1f - glassProgress),
+            alpha = 0.32f + 0.10f * (1f - glassProgress),
         ),
         contentColor = IosLabel,
         dragHandle = {
@@ -766,50 +774,148 @@ fun DayEditorSheet(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "记一笔",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 23.sp,
+                            lineHeight = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp,
+                        ),
+                        color = IosLabel,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (onSelectDate != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "前一天",
+                                        onClick = { onSelectDate(date.minusDays(1)) },
+                                    )
+                                    .semantics { contentDescription = "前一天" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LedgerSymbolGlyph(
+                                    symbol = "chevL",
+                                    tint = IosTertiaryLabel,
+                                    size = 15.dp,
+                                )
+                            }
+                        }
                         Text(
                             text = "${date.monthValue}月${date.dayOfMonth}日",
                             modifier = Modifier.testTag("day_editor_title"),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = IosLabel,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = IosSecondaryLabel,
                         )
-                        if (isToday) {
-                            Spacer(Modifier.width(8.dp))
-                            EditorBadge("今天")
+                        Text(
+                            text = " ${
+                                date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.CHINA)
+                                    .replace("星期", "周")
+                            }${if (isToday) " · 今天" else ""}",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = if (isToday) IosBlue else IosSecondaryLabel,
+                        )
+                        if (onSelectDate != null) {
+                            val canGoNext = !date.plusDays(1).isAfter(today)
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (canGoNext) {
+                                            Modifier.clickable(
+                                                role = Role.Button,
+                                                onClickLabel = "后一天",
+                                                onClick = { onSelectDate(date.plusDays(1)) },
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .semantics { contentDescription = "后一天" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LedgerSymbolGlyph(
+                                    symbol = "chevR",
+                                    tint = if (canGoNext) {
+                                        IosTertiaryLabel
+                                    } else {
+                                        IosTertiaryLabel.copy(alpha = 0.35f)
+                                    },
+                                    size = 15.dp,
+                                )
+                            }
                         }
                     }
-                    Text(
-                        text = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.CHINA),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = IosSecondaryLabel,
-                    )
                 }
-                TextButton(
-                    onClick = { temporaryExpanded = !temporaryExpanded },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("day_editor_expand_toggle"),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = if (temporaryExpanded) "收起" else "展开",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = IosBlue,
-                    )
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("day_editor_close"),
-                ) {
-                    Text(
-                        text = "关闭",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = IosBlue,
-                    )
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(CircleShape)
+                            .testTag("day_editor_expand_toggle")
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = if (temporaryExpanded) "收起" else "展开",
+                                onClick = { temporaryExpanded = !temporaryExpanded },
+                            ),
+                        shape = CircleShape,
+                        color = IosFillSecondary,
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (temporaryExpanded) "收起" else "展开",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = IosSecondaryLabel,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(IosFillSecondary)
+                            .testTag("day_editor_close")
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "关闭",
+                                onClick = onDismiss,
+                            )
+                            .semantics { contentDescription = "关闭" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        LedgerSymbolGlyph(
+                            symbol = "close",
+                            tint = IosSecondaryLabel,
+                            size = 16.dp,
+                        )
+                    }
                 }
             }
 
@@ -864,13 +970,24 @@ fun DayEditorSheet(
                         Spacer(Modifier.height(8.dp))
                     }
 
-                    Spacer(Modifier.height(8.dp))
-                    IosSegmentedControl(
-                        options = DayStatus.values().toList(),
-                        selected = status,
-                        label = DayStatus::label,
-                        onSelect = ::chooseStatus,
-                        optionTag = { value -> "day_status_${value.name}" },
+                    Spacer(Modifier.height(10.dp))
+                    EditorShiftStatusGrid(
+                        status = status,
+                        shift = shift,
+                        onSelectDayShift = {
+                            chooseStatus(DayStatus.WORKING)
+                            shift = ShiftType.DAY
+                        },
+                        onSelectNightShift = {
+                            chooseStatus(DayStatus.WORKING)
+                            shift = ShiftType.NIGHT
+                        },
+                        onSelectRest = {
+                            chooseStatus(DayStatus.REST)
+                        },
+                        onSelectLeave = {
+                            chooseStatus(DayStatus.LEAVE)
+                        },
                     )
 
                     if (settings.recordTemplatesEnabled) {
@@ -1039,6 +1156,7 @@ fun DayEditorSheet(
                                         roundingMinutes = timeRoundingMinutes,
                                         calculation = timedCalculation,
                                         isToday = isToday,
+                                        showResultCard = false,
                                         onStartChange = { minute ->
                                             applyClockTimes(minute, endMinuteOfDay)
                                         },
@@ -1079,6 +1197,7 @@ fun DayEditorSheet(
                                 }
                             }
                             if (!canSave) {
+                                Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = if (!overtimeSelectionValid) {
                                         "请输入不超过总工时的自定义加班时长"
@@ -1093,28 +1212,35 @@ fun DayEditorSheet(
                                     textAlign = TextAlign.Center,
                                 )
                             }
-                            if (incomePreview != null) {
-                                Spacer(Modifier.height(12.dp))
-                                EditorIncomeCard(
-                                    income = incomePreview,
-                                    settings = settings,
-                                    effectiveHourlyRateCents = effectiveHourlyRate,
-                                    thresholdCaption = previewThresholdCaption,
+                            Spacer(Modifier.height(14.dp))
+                            val draftOvertimeMinutes = incomePreview?.overtimeMinutes
+                                ?: WorkLedgerMath.effectiveOvertimeMinutes(
+                                    day = WorkDay(
+                                        date = date,
+                                        status = status,
+                                        shift = shift,
+                                        totalMinutes = effectiveTotalMinutes,
+                                        regularMinutes = null,
+                                        overtimeMinutes = overtimeChoice,
+                                    ),
+                                    standardMinutes = settings.standardMinutes,
+                                    workdays = settings.workdays,
+                                    isScheduledWorkday = scheduledWorkday,
+                                    allocation = draftAllocation,
                                 )
-                            }
-
-                            Spacer(Modifier.height(18.dp))
-                            Text(
-                                text = "班次",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = IosSecondaryLabel,
-                            )
-                            Spacer(Modifier.height(7.dp))
-                            IosSegmentedControl(
-                                options = ShiftType.values().toList(),
-                                selected = shift,
-                                label = ShiftType::label,
-                                onSelect = { shift = it },
+                            val draftRegularMinutes = incomePreview?.regularMinutes
+                                ?: (effectiveTotalMinutes - draftOvertimeMinutes).coerceAtLeast(0)
+                            EditorWorkResultSummary(
+                                entryMode = entryMode,
+                                totalMinutes = effectiveTotalMinutes,
+                                regularMinutes = draftRegularMinutes,
+                                overtimeMinutes = draftOvertimeMinutes,
+                                timedCalculationValid = entryMode != TimeEntryMode.CLOCK ||
+                                    timedCalculation != null,
+                                income = incomePreview,
+                                settings = settings,
+                                effectiveHourlyRateCents = effectiveHourlyRate,
+                                thresholdCaption = previewThresholdCaption,
                             )
 
                             if (entryMode == TimeEntryMode.DURATION) {
@@ -1315,6 +1441,295 @@ fun DayEditorSheet(
     }
 }
 
+@Composable
+private fun EditorShiftStatusGrid(
+    status: DayStatus,
+    shift: ShiftType,
+    onSelectDayShift: () -> Unit,
+    onSelectNightShift: () -> Unit,
+    onSelectRest: () -> Unit,
+    onSelectLeave: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        EditorShiftTile(
+            modifier = Modifier.weight(1f),
+            iconSymbol = "sun",
+            label = "白班",
+            selected = status == DayStatus.WORKING && shift == ShiftType.DAY,
+            testTag = "day_status_WORKING",
+            onClick = onSelectDayShift,
+        )
+        EditorShiftTile(
+            modifier = Modifier.weight(1f),
+            iconSymbol = "moon",
+            label = "夜班",
+            selected = status == DayStatus.WORKING && shift == ShiftType.NIGHT,
+            testTag = "day_shift_NIGHT",
+            onClick = onSelectNightShift,
+        )
+        EditorShiftTile(
+            modifier = Modifier.weight(1f),
+            iconSymbol = "coffee",
+            label = "休息",
+            selected = status == DayStatus.REST,
+            testTag = "day_status_REST",
+            onClick = onSelectRest,
+        )
+        EditorShiftTile(
+            modifier = Modifier.weight(1f),
+            iconSymbol = "leave",
+            label = "请假",
+            selected = status == DayStatus.LEAVE,
+            testTag = "day_status_LEAVE",
+            onClick = onSelectLeave,
+        )
+    }
+}
+
+@Composable
+private fun EditorShiftTile(
+    modifier: Modifier,
+    iconSymbol: String,
+    label: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = modifier
+            .height(66.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .testTag(testTag)
+            .clickable(
+                role = Role.RadioButton,
+                onClickLabel = "选择$label",
+                onClick = onClick,
+            )
+            .semantics {
+                this.selected = selected
+                stateDescription = if (selected) "已选中" else "未选中"
+            },
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) IosBlueSoft else IosFillSecondary,
+        border = if (selected) {
+            BorderStroke(1.5.dp, IosBlue.copy(alpha = 0.45f))
+        } else {
+            null
+        },
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            LedgerSymbolGlyph(
+                symbol = iconSymbol,
+                tint = if (selected) IosBlue else IosSecondaryLabel,
+                size = 21.dp,
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) IosBlue else IosSecondaryLabel,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorWorkResultSummary(
+    entryMode: TimeEntryMode,
+    totalMinutes: Int,
+    regularMinutes: Int,
+    overtimeMinutes: Int,
+    timedCalculationValid: Boolean,
+    income: DayIncome?,
+    settings: UserSettings,
+    effectiveHourlyRateCents: Int,
+    thresholdCaption: String? = null,
+) {
+    if (!timedCalculationValid) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(IosRedSoft, RoundedCornerShape(15.dp))
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "上下班时间不能相同，且休息时长需小于在班时长",
+                style = MaterialTheme.typography.labelMedium,
+                color = IosRed,
+            )
+        }
+        return
+    }
+
+    val overtimeBadgeText = if (overtimeMinutes > 0) {
+        buildString {
+            if (income?.holidayPay == true) {
+                append("法定节假日 ")
+            } else if (regularMinutes == 0 && income != null) {
+                append("休息日 ")
+            } else {
+                append("加班 ")
+            }
+            append(WorkLedgerMath.formatHoursWithUnit(overtimeMinutes))
+            if (income != null) {
+                val fixedRate = income.overtimeHourlyRateCents
+                if (fixedRate != null) {
+                    append(" × ¥")
+                    append(WorkLedgerMath.formatHourlyRate(fixedRate))
+                    append("/小时")
+                } else {
+                    append(" × ")
+                    append(WorkLedgerMath.formatMultiplier(income.overtimeMultiplierBp))
+                }
+            }
+        }
+    } else {
+        null
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "本次工时",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IosSecondaryLabel,
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = WorkLedgerMath.formatHours(totalMinutes),
+                        modifier = if (entryMode == TimeEntryMode.CLOCK) {
+                            Modifier.testTag("timed_total")
+                        } else {
+                            Modifier
+                        },
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 27.sp,
+                            lineHeight = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = IosLabel,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "h",
+                        modifier = Modifier.padding(start = 2.dp, bottom = 3.dp),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = IosSecondaryLabel,
+                    )
+                }
+            }
+            if (income != null) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "预计收入",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = IosSecondaryLabel,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = WorkLedgerMath.formatMoney(income.totalPayCents),
+                        modifier = Modifier.testTag("editor_income"),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 22.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = IosGreen,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(7.dp),
+                color = IosFillSecondary,
+            ) {
+                Text(
+                    text = "正常 ${WorkLedgerMath.formatHoursWithUnit(regularMinutes)}",
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = IosSecondaryLabel,
+                    maxLines = 1,
+                )
+            }
+            if (overtimeBadgeText != null) {
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = IosOrangeSoft,
+                ) {
+                    Text(
+                        text = overtimeBadgeText,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = IosOrange,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (income != null && settings.incomeMode != IncomeMode.HOURLY && effectiveHourlyRateCents > 0) {
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = IosFillSecondary,
+                ) {
+                    Text(
+                        text = "${settings.incomeMode.label}折算 ¥${
+                            WorkLedgerMath.formatHourlyRate(effectiveHourlyRateCents)
+                        }/h",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = IosTertiaryLabel,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        if (thresholdCaption != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = thresholdCaption,
+                modifier = Modifier.testTag("editor_income_threshold_caption"),
+                style = MaterialTheme.typography.labelSmall,
+                color = IosOrange,
+            )
+        }
+    }
+}
 /**
  * 内容滚动结束后，剩余纵向手势不能把整张记一笔面板拖到隐藏。
  * 关闭仍由顶部“关闭”、返回键或点击遮罩触发。
@@ -1426,45 +1841,53 @@ private fun DurationControl(
     onDecrease: () -> Unit,
     onIncrease: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(IosFillSecondary)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        DurationStepButton(
-            label = "−",
-            description = "减少半小时",
-            onClick = onDecrease,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (isToday) "今天做了多久" else "这一天做了多久",
-                style = MaterialTheme.typography.labelMedium,
-                color = IosSecondaryLabel,
+            DurationStepButton(
+                label = "−",
+                description = "减少半小时",
+                onClick = onDecrease,
             )
-            Row(verticalAlignment = Alignment.Bottom) {
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Text(
-                    text = WorkLedgerMath.formatHours(totalMinutes),
-                    modifier = Modifier.testTag("duration_display"),
-                    style = MaterialTheme.typography.displayLarge.copy(fontSize = 60.sp),
-                    color = IosGreen,
-                    maxLines = 1,
-                )
-                Text(
-                    text = "小时",
-                    modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = if (isToday) "今天做了多久" else "这一天做了多久",
+                    style = MaterialTheme.typography.labelMedium,
                     color = IosSecondaryLabel,
                 )
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = WorkLedgerMath.formatHours(totalMinutes),
+                        modifier = Modifier.testTag("duration_display"),
+                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 58.sp),
+                        color = IosGreen,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "小时",
+                        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = IosSecondaryLabel,
+                    )
+                }
             }
+            DurationStepButton(
+                label = "+",
+                description = "增加半小时",
+                onClick = onIncrease,
+            )
         }
-        DurationStepButton(
-            label = "+",
-            description = "增加半小时",
-            onClick = onIncrease,
-        )
     }
 }
 
@@ -1477,7 +1900,8 @@ private fun DurationStepButton(
     Box(
         modifier = Modifier
             .size(48.dp)
-            .background(IosFill, CircleShape)
+            .clip(CircleShape)
+            .background(ElevatedBackground)
             .clickable(
                 role = Role.Button,
                 onClickLabel = description,
@@ -1488,7 +1912,7 @@ private fun DurationStepButton(
         Text(
             text = label,
             style = MaterialTheme.typography.headlineMedium,
-            color = IosBlue,
+            color = IosLabel,
         )
     }
 }
@@ -1511,8 +1935,8 @@ private fun DurationPad(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) IosBlue else IosFill)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) com.workledger.app.ui.theme.PrimaryButtonBlue else IosFillSecondary)
                             .clickable(
                                 role = Role.RadioButton,
                                 onClickLabel = "设为${WorkLedgerMath.formatHours(minutes)}小时",
@@ -1716,24 +2140,33 @@ private fun MorePanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .testTag("day_editor_more_toggle")
                 .clickable(role = Role.Button, onClick = onToggle)
-                .padding(horizontal = 14.dp, vertical = 13.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            if (overtimeChoiceExplicit || note.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .padding(end = 7.dp)
-                        .size(6.dp)
-                        .background(IosBlue, CircleShape),
-                )
-            }
+            LedgerSymbolGlyph(
+                symbol = "note",
+                tint = if (overtimeChoiceExplicit || note.isNotBlank()) {
+                    IosBlue
+                } else {
+                    IosSecondaryLabel
+                },
+                size = 18.dp,
+            )
             Text(
-                text = if (working) "加班与备注" else "备注",
+                text = when {
+                    note.isNotBlank() -> note
+                    working -> "添加备注 · 加班微调"
+                    else -> "添加备注"
+                },
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium,
-                color = IosLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (note.isNotBlank()) IosLabel else IosSecondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = if (expanded) "收起" else "展开",

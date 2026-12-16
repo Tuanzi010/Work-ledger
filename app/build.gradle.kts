@@ -66,8 +66,8 @@ android {
         applicationId = "com.workledger.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 71
-        versionName = "1.2.8"
+        versionCode = 72
+        versionName = "1.2.9"
         buildConfigField("String", "BUILD_TIMESTAMP_UTC", "\"$buildTimestampUtc\"")
         buildConfigField("String", "BUILD_COMMIT_SHORT", "\"$buildCommitShort\"")
 
@@ -140,11 +140,14 @@ android {
                 testHome.mkdirs()
                 it.systemProperty("java.io.tmpdir", testTmp.absolutePath)
                 it.systemProperty("user.home", testHome.absolutePath)
-                it.systemProperty("robolectric.offline", "true")
-                it.systemProperty(
-                    "robolectric.dependency.dir",
-                    rootProject.file("../toolchain/robolectric").absolutePath,
-                )
+                val robolectricDependencyDir = rootProject.file("../toolchain/robolectric")
+                if (robolectricDependencyDir.isDirectory) {
+                    it.systemProperty("robolectric.offline", "true")
+                    it.systemProperty(
+                        "robolectric.dependency.dir",
+                        robolectricDependencyDir.absolutePath,
+                    )
+                }
                 val mavenRepository = file(hostUserHome).resolve(".m2/repository")
                 if (mavenRepository.isDirectory) {
                     it.systemProperty("maven.repo.local", mavenRepository.absolutePath)

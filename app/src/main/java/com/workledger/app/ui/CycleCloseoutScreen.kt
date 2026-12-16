@@ -231,11 +231,11 @@ fun CycleCloseoutScreen(
                             onClickLabel = "选择工资周期",
                             onClick = { cycleMenuExpanded = true },
                         ),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(com.workledger.app.ui.theme.WorkLedgerTokens.CardRadius),
                     color = ElevatedBackground,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -246,16 +246,18 @@ fun CycleCloseoutScreen(
                             )
                             Text(
                                 text = screen.cycle.label,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
                                 color = IosLabel,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Text(
-                            text = "⌄",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IosBlue,
+                        LedgerSymbolGlyph(
+                            symbol = "chevD",
+                            tint = IosSecondaryLabel,
+                            size = 15.dp,
                         )
                     }
                 }
@@ -460,7 +462,7 @@ fun CycleCloseoutScreen(
                         color = IosLabel,
                     )
                     Text(
-                        text = if (linesExpanded) "收起 ⌃" else "查看 ⌄",
+                        text = if (linesExpanded) "收起" else "查看",
                         style = MaterialTheme.typography.labelMedium,
                         color = IosBlue,
                     )

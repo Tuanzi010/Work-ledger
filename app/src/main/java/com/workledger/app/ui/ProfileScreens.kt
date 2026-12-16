@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -87,6 +88,8 @@ import com.workledger.app.domain.DEFAULT_PROFILE_ID
 import com.workledger.app.domain.ShiftColorKey
 import com.workledger.app.data.ProfileArchiveImportMode
 import com.workledger.app.ui.theme.ElevatedBackground
+import com.workledger.app.ui.theme.HolidayAccentRoseDark
+import com.workledger.app.ui.theme.HolidayAccentRoseLight
 import com.workledger.app.ui.theme.IosBlue
 import com.workledger.app.ui.theme.IosBlueSoft
 import com.workledger.app.ui.theme.IosFill
@@ -101,11 +104,20 @@ import com.workledger.app.ui.theme.IosOrangeSoft
 import com.workledger.app.ui.theme.IosRed
 import com.workledger.app.ui.theme.IosSeparator
 import com.workledger.app.ui.theme.IosSecondaryLabel
+import com.workledger.app.ui.theme.IosTeal
+import com.workledger.app.ui.theme.IosTealSoft
 import com.workledger.app.ui.theme.IosTertiaryLabel
+import com.workledger.app.ui.theme.LocalLedgerDarkTheme
 import com.workledger.app.ui.theme.WorkLedgerTokens
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.util.UUID
+
+data class ProfileYearSnapshot(
+    val totalMinutes: Int,
+    val expectedPayCents: Long?,
+    val recordedDays: Int,
+)
 
 @Composable
 fun ProfileScreen(
@@ -125,7 +137,15 @@ fun ProfileScreen(
     catalog: HolidayCatalog = HolidayCatalog.builtin,
     overrideCount: Int = 0,
     appLockEnabled: Boolean = false,
+    shiftTemplateCount: Int = 0,
+    closeoutCountThisYear: Int = 0,
+    onOpenCloseoutHistory: (() -> Unit)? = null,
+    yearSnapshot: ProfileYearSnapshot? = null,
+    onOpenGlobalSearch: (() -> Unit)? = null,
 ) {
+    val darkTheme = LocalLedgerDarkTheme.current
+    val roseAccent = if (darkTheme) HolidayAccentRoseDark else HolidayAccentRoseLight
+    val roseSoft = if (darkTheme) Color(0x26FF6B92) else Color(0xFFFFEDF2)
     val upcomingHolidays = catalog.upcoming(today)
     val activeHoliday = upcomingHolidays.firstOrNull { it.contains(today) }
     val holidaySubtitle = when {
@@ -161,28 +181,38 @@ fun ProfileScreen(
     val pageHorizontal = LocalWorkLedgerWindowSpec.current
         .horizontalPagePaddingDp.dp
     val collapsed = rememberTopBarCollapsed(scrollState)
-    val topBarSubtitle = RootTopBarCopy.profile(
-        profileCount = profileCount,
-        profileName = currentProfile.name,
-    )
 
     Column(modifier = Modifier.fillMaxSize().testTag("profile_screen")) {
         WorkLedgerTopBar(
             title = "我的",
-            subtitle = topBarSubtitle,
+            subtitle = "",
             leadingMark = TopBarMark.PROFILE,
+            showLeadingMark = false,
             collapsed = collapsed,
             testTag = "profile_top_bar",
             trailing = {
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME}",
-                    modifier = Modifier
-                        .background(IosBlueSoft, CircleShape)
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = IosBlue,
-                    maxLines = 1,
-                )
+                if (onOpenGlobalSearch != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(ElevatedBackground)
+                            .testTag("profile_global_search")
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "全库搜索",
+                                onClick = onOpenGlobalSearch,
+                            )
+                            .semantics { contentDescription = "全库搜索" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        LedgerSymbolGlyph(
+                            symbol = "搜",
+                            tint = IosLabel,
+                            size = 19.dp,
+                        )
+                    }
+                }
             },
         )
         Column(
@@ -193,7 +223,7 @@ fun ProfileScreen(
                 .testTag("profile_scroll")
                 .padding(horizontal = pageHorizontal),
         ) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(4.dp))
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -203,57 +233,150 @@ fun ProfileScreen(
                         onClickLabel = "管理或切换工作档案",
                         onClick = onOpenProfiles,
                     ),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(WorkLedgerTokens.CardRadius),
                 color = ElevatedBackground,
-                border = BorderStroke(0.5.dp, IosSeparator.copy(alpha = 0.45f)),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 15.dp, vertical = 11.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .background(IosBlueSoft, RoundedCornerShape(13.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "工",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IosBlue,
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            Color(0xFF2563EB),
+                                            Color(0xFF6941C6),
+                                        ),
+                                    ),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LedgerSymbolGlyph(
+                                symbol = "工",
+                                tint = Color.White,
+                                size = 23.dp,
+                            )
+                        }
+                        Spacer(Modifier.width(13.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = currentProfile.name,
+                                modifier = Modifier.testTag("profile_current_work_name"),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                ),
+                                color = IosLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = if (profileCount > 1) {
+                                    "$profileCount 份工作档案 · ${settings.incomeMode.label} · ${
+                                        WorkLedgerMath.formatHoursWithUnit(settings.standardMinutes)
+                                    }"
+                                } else {
+                                    "${settings.incomeMode.label} · ${settings.defaultShift.label} ${
+                                        WorkLedgerMath.formatHoursWithUnit(settings.standardMinutes)
+                                    } · 每周 ${settings.workdays.size} 天"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IosSecondaryLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = IosFillSecondary,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                LedgerSymbolGlyph(
+                                    symbol = "swap",
+                                    tint = IosLabel,
+                                    size = 14.dp,
+                                )
+                                Text(
+                                    text = "切换",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = IosLabel,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
-                    Spacer(Modifier.width(11.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "当前工作 · ${currentProfile.name}",
-                            modifier = Modifier.testTag("profile_current_work_name"),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IosLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    if (yearSnapshot != null) {
+                        Spacer(Modifier.height(9.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.5.dp)
+                                .background(IosSeparator.copy(alpha = 0.7f)),
                         )
-                        Text(
-                            text = if (profileCount > 1) {
-                                "$profileCount 份工作档案 · 记录与收入独立"
-                            } else {
-                                "点此新建工作档案"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = IosSecondaryLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_year_stats"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ProfileStatCell(
+                                modifier = Modifier.weight(1f),
+                                label = "今年工时",
+                                value = WorkLedgerMath.formatHours(yearSnapshot.totalMinutes),
+                                unit = "h",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(0.5.dp)
+                                    .height(30.dp)
+                                    .background(IosSeparator.copy(alpha = 0.7f)),
+                            )
+                            val formattedAnnualPay = yearSnapshot.expectedPayCents?.let { cents ->
+                                if (cents >= 1_000_000L) {
+                                    "¥%.1f".format(cents / 100_000.0) to "k"
+                                } else {
+                                    WorkLedgerMath.formatMoney(cents).removeSuffix(".00") to ""
+                                }
+                            }
+                            ProfileStatCell(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 14.dp),
+                                label = "今年预计",
+                                value = formattedAnnualPay?.first ?: "未设置",
+                                unit = formattedAnnualPay?.second.orEmpty(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(0.5.dp)
+                                    .height(30.dp)
+                                    .background(IosSeparator.copy(alpha = 0.7f)),
+                            )
+                            ProfileStatCell(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 14.dp),
+                                label = "已记录",
+                                value = yearSnapshot.recordedDays.toString(),
+                                unit = "天",
+                            )
+                        }
                     }
-                    Text(
-                        text = "›",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = IosTertiaryLabel,
-                    )
                 }
             }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(10.dp))
         IosSectionHeader(text = "工作与收入")
         IosGroup {
             ProfileNavigationRow(
@@ -293,8 +416,8 @@ fun ProfileScreen(
                 symbol = "奖",
                 title = "一次性收入",
                 subtitle = "奖金、补贴与扣款按周期计入",
-                symbolBackground = IosGreenSoft,
-                symbolColor = IosGreen,
+                symbolBackground = roseSoft,
+                symbolColor = roseAccent,
                 testTag = "profile_income_adjustments",
                 onClick = onOpenIncomeAdjustments,
             )
@@ -327,6 +450,7 @@ fun ProfileScreen(
                 subtitle = "常用上下班时间、休息与颜色",
                 symbolBackground = IosIndigoSoft,
                 symbolColor = IosIndigo,
+                trailingValue = if (shiftTemplateCount > 0) "$shiftTemplateCount 个" else null,
                 testTag = "profile_shift_templates",
                 onClick = onOpenShiftTemplates,
             )
@@ -346,22 +470,38 @@ fun ProfileScreen(
             )
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(10.dp))
         IosSectionHeader(text = "工具")
         IosGroup {
             ProfileNavigationRow(
                 symbol = "历",
                 title = "节假日",
                 subtitle = holidayDetail,
-                symbolBackground = IosOrangeSoft,
-                symbolColor = IosOrange,
+                symbolBackground = roseSoft,
+                symbolColor = roseAccent,
                 testTag = "profile_holidays",
                 onClick = onOpenHolidays,
             )
+            if (onOpenCloseoutHistory != null) {
+                IosDivider(startPadding = 58.dp)
+                ProfileNavigationRow(
+                    symbol = "receipt",
+                    title = "结算历史",
+                    subtitle = if (closeoutCountThisYear > 0) {
+                        "${today.year} 年已结算 $closeoutCountThisYear 次"
+                    } else {
+                        "周期工资结算核对与实发归档"
+                    },
+                    symbolBackground = IosTealSoft,
+                    symbolColor = IosTeal,
+                    testTag = "profile_closeout_history",
+                    onClick = onOpenCloseoutHistory,
+                )
+            }
         }
 
-        Spacer(Modifier.height(20.dp))
-        IosSectionHeader(text = "应用设置", trailing = "全部只存本机")
+        Spacer(Modifier.height(10.dp))
+        IosSectionHeader(text = "应用设置")
         IosGroup {
             ProfileNavigationRow(
                 symbol = "设",
@@ -370,28 +510,56 @@ fun ProfileScreen(
                     settings = settings,
                     appLockEnabled = appLockEnabled,
                 ),
-                symbolBackground = IosGreenSoft,
-                symbolColor = IosGreen,
+                symbolBackground = IosTealSoft,
+                symbolColor = IosTeal,
                 testTag = "profile_settings",
                 onClick = onOpenSettings,
             )
         }
 
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "所有记录和设置都只保存在这台设备",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
-                style = MaterialTheme.typography.labelSmall,
-                color = IosTertiaryLabel,
-                textAlign = TextAlign.Center,
-            )
             // 悬浮底栏会盖住页面底部，给内容留出可滚到胶囊上方的空间。
-            Spacer(Modifier.height(112.dp))
+            Spacer(Modifier.height(144.dp))
         }
     }
 
+}
+
+@Composable
+private fun ProfileStatCell(
+    modifier: Modifier,
+    label: String,
+    value: String,
+    unit: String,
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = IosSecondaryLabel,
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                ),
+                color = IosLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (unit.isNotEmpty()) {
+                Text(
+                    text = unit,
+                    modifier = Modifier.padding(start = 2.dp, bottom = 1.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IosSecondaryLabel,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }
 
 private fun profileSettingsSummary(
@@ -411,9 +579,9 @@ private fun profileSettingsSummary(
         if (appLockEnabled) add("应用锁")
     }
     return if (enabled.isEmpty()) {
-        "外观、实验、提醒与安全"
+        "外观、实验、提醒与安全 · v${BuildConfig.VERSION_NAME}"
     } else {
-        "已开启 ${enabled.size} 项 · 点此管理"
+        "已开启 ${enabled.size} 项 · v${BuildConfig.VERSION_NAME}"
     }
 }
 
@@ -2704,6 +2872,7 @@ private fun ProfileNavigationRow(
     symbolBackground: Color,
     symbolColor: Color,
     testTag: String,
+    trailingValue: String? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -2711,7 +2880,7 @@ private fun ProfileNavigationRow(
             .fillMaxWidth()
             .testTag(testTag)
             .clickable(role = Role.Button, onClickLabel = title, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 7.5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ProfileSymbol(
@@ -2735,11 +2904,22 @@ private fun ProfileNavigationRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        if (trailingValue != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = trailingValue,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                color = IosTertiaryLabel,
+                maxLines = 1,
+            )
+        }
         Spacer(Modifier.width(6.dp))
-        Text(
-            text = "›",
-            style = MaterialTheme.typography.titleLarge,
-            color = IosTertiaryLabel,
+        LedgerSymbolGlyph(
+            symbol = "chevR",
+            tint = IosTertiaryLabel,
+            size = 16.dp,
         )
     }
 }
@@ -2759,7 +2939,7 @@ private fun ProfileActionRow(
             .fillMaxWidth()
             .testTag(testTag)
             .clickable(role = Role.Button, onClickLabel = title, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 7.5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ProfileSymbol(
@@ -2796,19 +2976,14 @@ private fun ProfileSymbol(
     background: Color,
     color: Color,
 ) {
-    Box(
-        modifier = Modifier
-            .size(32.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(background),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = symbol,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp),
-            color = color,
-        )
-    }
+    LedgerIconTile(
+        symbol = symbol,
+        background = background,
+        tint = color,
+        tileSize = 36.dp,
+        cornerRadius = 11.dp,
+        iconSize = 18.dp,
+    )
 }
 
 @Composable
